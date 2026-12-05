@@ -41,9 +41,14 @@ async function main(): Promise<void> {
 
   const server = new McpServer({ name: "tabtether", version });
   registerTools(server, bridge);
+  server.server.oninitialized = () => bridge.setClientName(server.server.getClientVersion()?.name);
   await server.connect(new StdioServerTransport());
   // stdout carries MCP; diagnostics go to stderr.
-  console.error(`tabtether ${version} listening for the extension on 127.0.0.1:${port}`);
+  console.error(
+    bridge.role === "client"
+      ? `tabtether ${version}: joined the session already running on 127.0.0.1:${port}`
+      : `tabtether ${version}: listening for the extension on 127.0.0.1:${port}`,
+  );
 
   const shutdown = () => {
     bridge.close();

@@ -11,15 +11,20 @@ let activeTab = null;
 
 async function render() {
   const local = await chrome.storage.local.get(["token", "port", "paused", "allowEvaluate", "blockedSites"]);
-  const sess = await chrome.storage.session.get(["status", "statusDetail", "agentTabs", "activity"]);
+  const sess = await chrome.storage.session.get(["status", "statusDetail", "agentTabs", "activity", "sessions"]);
   const status = sess.status || (local.token ? "disconnected" : "needs-token");
 
   const pill = $("status");
   pill.textContent = STATUS_TEXT[status] || status;
   pill.className = "pill " + status;
+  const agents = [...new Set((sess.sessions || []).map((x) => x.client))];
   const detail =
     sess.statusDetail ||
-    (status === "disconnected" ? "The extension connects when an agent starts the tabtether MCP server." : "");
+    (status === "disconnected"
+      ? "The extension connects when an agent starts the tabtether MCP server."
+      : status === "connected" && agents.length
+        ? `${agents.length === 1 ? "Agent" : `${agents.length} agents`}: ${agents.join(", ")}`
+        : "");
   $("statusDetail").textContent = detail;
   $("statusDetail").hidden = !detail;
   $("pairing").hidden = !(status === "needs-token" || status === "bad-token");
@@ -56,7 +61,7 @@ async function render() {
     time.textContent = new Date(a.t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     const what = document.createElement("span");
     what.className = "what";
-    what.textContent = `${a.method} ${a.detail || ""}`.trim();
+    what.textContent = `${a.client ? a.client + " · " : ""}${a.method} ${a.detail || ""}`.trim();
     what.title = a.error ? `${what.textContent}\n${a.error}` : what.textContent;
     li.append(time, what);
     list.append(li);

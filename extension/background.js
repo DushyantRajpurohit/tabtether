@@ -2,7 +2,7 @@
 // in tabs the agent is allowed to use (tabs it opened, or tabs the user shared).
 
 const DEFAULTS = { token: "", port: 47821, allowEvaluate: false, paused: false, blockedSites: [] };
-const PROTOCOL_VERSION = 1;
+const PROTOCOL_VERSION = 2;
 
 let ws = null;
 let retryDelay = 1000;
@@ -16,8 +16,25 @@ async function settings() {
 }
 
 async function session() {
-  const s = await chrome.storage.session.get(["agentTabs", "currentTab", "groupIds"]);
-  return { agentTabs: s.agentTabs || [], currentTab: s.currentTab ?? null, groupIds: s.groupIds || {} };
+  const s = await chrome.storage.session.get(["agentTabs", "currentTabs", "groupIds", "tabOwners"]);
+  return {
+    agentTabs: s.agentTabs || [],
+    currentTabs: s.currentTabs || {}, // agent session id -> the tab it used last
+    groupIds: s.groupIds || {},
+    tabOwners: s.tabOwners || {}, // tab id -> agent that opened it, or "you" if shared
+  };
+}
+
+// Several agent sessions can act at once; serialize read-modify-write of the tab state.
+let stateLock = Promise.resolve();
+function mutate(fn) {
+  const run = stateLock.then(async () => {
+    const s = await session();
+    await fn(s);
+    await chrome.storage.session.set(s);
+  });
+  stateLock = run.catch(() => {});
+  return run;
 }
 
 // ---------- connection ----------
@@ -59,6 +76,10 @@ async function connect() {
     } catch {
       return;
     }
+    if (msg.type === "sessions") {
+      chrome.storage.session.set({ sessions: Array.isArray(msg.sessions) ? msg.sessions : [] });
+      return;
+    }
     if (msg.type === "welcome") {
       retryDelay = 1000;
       setStatus("connected");
@@ -68,6 +89,7 @@ async function connect() {
   };
   sock.onclose = (ev) => {
     if (ws === sock) ws = null;
+    chrome.storage.session.set({ sessions: [] });
     if (ev.code === 4001) {
       setStatus("bad-token", "The server rejected the token. Paste the output of `npx tabtether token`.");
       return; // Do not hammer the server with a token it rejects.
@@ -81,7 +103,9 @@ async function connect() {
 function scheduleReconnect() {
   clearTimeout(retryTimer);
   retryTimer = setTimeout(connect, retryDelay);
-  retryDelay = Math.min(retryDelay * 2, 10_000);
+  // Connecting to a closed localhost port fails instantly and costs nothing, so retry often:
+  // agents start their tabtether server only when a session begins.
+  retryDelay = Math.min(retryDelay * 2, 2_000);
 }
 
 function reconnect() {
@@ -139,31 +163,33 @@ function hostBlocked(url, blocked) {
   });
 }
 
-async function addAgentTab(tab) {
-  const s = await session();
-  if (!s.agentTabs.includes(tab.id)) s.agentTabs.push(tab.id);
-  // One "agent" group per window, so the user can see at a glance which tabs the agent controls.
-  let groupId = s.groupIds[tab.windowId];
-  try {
-    if (groupId === undefined) throw new Error("no group yet");
-    await chrome.tabs.group({ tabIds: [tab.id], groupId });
-  } catch {
+async function addAgentTab(tab, owner) {
+  await mutate(async (s) => {
+    if (!s.agentTabs.includes(tab.id)) s.agentTabs.push(tab.id);
+    if (owner.id) s.currentTabs[owner.id] = tab.id;
+    s.tabOwners[tab.id] = owner.client;
+    // One "agent" group per window, so the user can see at a glance which tabs agents control.
+    let groupId = s.groupIds[tab.windowId];
     try {
-      groupId = await chrome.tabs.group({ tabIds: [tab.id], createProperties: { windowId: tab.windowId } });
-      await chrome.tabGroups.update(groupId, { title: "agent", color: "cyan" });
-      s.groupIds[tab.windowId] = groupId;
+      if (groupId === undefined) throw new Error("no group yet");
+      await chrome.tabs.group({ tabIds: [tab.id], groupId });
     } catch {
-      // Grouping is cosmetic; popups and app windows cannot hold groups.
+      try {
+        groupId = await chrome.tabs.group({ tabIds: [tab.id], createProperties: { windowId: tab.windowId } });
+        await chrome.tabGroups.update(groupId, { title: "agent", color: "cyan" });
+        s.groupIds[tab.windowId] = groupId;
+      } catch {
+        // Grouping is cosmetic; popups and app windows cannot hold groups.
+      }
     }
-  }
-  await chrome.storage.session.set({ agentTabs: s.agentTabs, currentTab: tab.id, groupIds: s.groupIds });
+  });
 }
 
 async function removeAgentTab(tabId, ungroup) {
-  const s = await session();
-  await chrome.storage.session.set({
-    agentTabs: s.agentTabs.filter((id) => id !== tabId),
-    currentTab: s.currentTab === tabId ? null : s.currentTab,
+  await mutate(async (s) => {
+    s.agentTabs = s.agentTabs.filter((id) => id !== tabId);
+    for (const [sid, id] of Object.entries(s.currentTabs)) if (id === tabId) delete s.currentTabs[sid];
+    delete s.tabOwners[tabId];
   });
   if (attached.has(tabId)) {
     attached.delete(tabId);
@@ -175,8 +201,9 @@ async function removeAgentTab(tabId, ungroup) {
 chrome.tabs.onRemoved.addListener((tabId) => removeAgentTab(tabId, false));
 
 async function resolveTab(p, s) {
-  const { agentTabs, currentTab } = await session();
-  const tabId = p.tabId ?? currentTab;
+  const sid = p.session?.id;
+  const { agentTabs, currentTabs } = await session();
+  const tabId = p.tabId ?? currentTabs[sid];
   if (tabId == null) throw new Error("No agent tab yet. Use browser_open first.");
   if (!agentTabs.includes(tabId)) {
     throw new Error(`Tab ${tabId} is not shared with the agent. Use browser_open, or ask the user to share it from the tabtether popup.`);
@@ -191,7 +218,7 @@ async function resolveTab(p, s) {
   if (hostBlocked(tab.url || tab.pendingUrl || "", s.blockedSites)) {
     throw new Error(`The user has blocked the agent on ${new URL(tab.url).hostname}.`);
   }
-  await chrome.storage.session.set({ currentTab: tabId });
+  if (sid && currentTabs[sid] !== tabId) await mutate(async (st) => void (st.currentTabs[sid] = tabId));
   return tab;
 }
 
@@ -362,12 +389,13 @@ async function guardPassword(tabId) {
 // ---------- commands from the server ----------
 
 const METHODS = {
-  async "tabs.list"() {
-    const { agentTabs, currentTab } = await session();
+  async "tabs.list"(p) {
+    const { agentTabs, currentTabs, tabOwners } = await session();
+    const currentTab = currentTabs[p.session?.id];
     const out = [];
     for (const id of agentTabs) {
       const t = await chrome.tabs.get(id).catch(() => null);
-      if (t) out.push({ tabId: id, title: t.title || "", url: t.url || t.pendingUrl || "", current: id === currentTab });
+      if (t) out.push({ tabId: id, title: t.title || "", url: t.url || t.pendingUrl || "", current: id === currentTab, owner: tabOwners[id] || "" });
     }
     return out;
   },
@@ -375,7 +403,7 @@ const METHODS = {
   async "tabs.open"(p, s) {
     checkUrl(p.url, s);
     const tab = await chrome.tabs.create({ url: "about:blank", active: true });
-    await addAgentTab(tab);
+    await addAgentTab(tab, p.session || { id: "", client: "agent" });
     await navigateAndWait(tab.id, () => chrome.tabs.update(tab.id, { url: p.url }));
     return pageInfo(tab.id);
   },
@@ -525,11 +553,11 @@ async function handle(sock, { id, method, params = {} }) {
     const fn = METHODS[method];
     if (!fn) throw new Error(`Unknown method ${method}. Update the extension or the server.`);
     reply = { id, result: await fn(params, s) };
-    logActivity({ method, detail: summarize(method, params), ok: true });
+    logActivity({ method, client: params.session?.client, detail: summarize(method, params), ok: true });
   } catch (e) {
     const error = String((e && e.message) || e);
     reply = { id, error };
-    logActivity({ method, detail: summarize(method, params), ok: false, error });
+    logActivity({ method, client: params.session?.client, detail: summarize(method, params), ok: false, error });
   }
   if (sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify(reply));
 }
@@ -540,7 +568,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   (async () => {
     if (msg.type === "share") {
       const tab = await chrome.tabs.get(msg.tabId);
-      await addAgentTab(tab);
+      await addAgentTab(tab, { id: "", client: "you" });
     } else if (msg.type === "unshare") {
       await removeAgentTab(msg.tabId, true);
     } else if (msg.type === "reconnect") {

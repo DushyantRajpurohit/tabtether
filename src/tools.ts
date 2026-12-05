@@ -52,16 +52,21 @@ export function registerTools(server: McpServer, bridge: Bridge): void {
     {
       title: "List agent tabs",
       description:
-        "List the tabs the agent may control: tabs it opened and tabs the user shared from the extension popup.",
+        "List the tabs agents may control: tabs opened by this or another agent session, and tabs the user shared.",
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
     safe(async () => {
-      const tabs = await bridge.call<Array<{ tabId: number; title: string; url: string; current: boolean }>>(
-        "tabs.list",
-      );
+      const tabs = await bridge.call<
+        Array<{ tabId: number; title: string; url: string; current: boolean; owner: string }>
+      >("tabs.list");
       if (tabs.length === 0) return text("No agent tabs yet. Use browser_open to open one.");
-      return text(tabs.map((t) => `${t.current ? "*" : " "} ${t.tabId}  ${t.title} — ${t.url}`).join("\n"));
+      const lines = tabs.map(
+        (t) =>
+          `${t.current ? "*" : " "} ${t.tabId}  ${t.title} — ${t.url}` +
+          (t.owner === "you" ? "  (shared by the user)" : t.owner ? `  (opened by ${t.owner})` : ""),
+      );
+      return text(`* = your current tab. Other agent sessions may be using the others.\n${lines.join("\n")}`);
     }),
   );
 

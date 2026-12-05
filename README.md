@@ -12,6 +12,7 @@ agent ──MCP (stdio)──> tabtether server ──WebSocket 127.0.0.1──>
 
 - **Your session, your tabs.** The agent sees what you see, logged in. It can only touch tabs it opened or tabs you share from the popup. Those tabs sit in a cyan "agent" tab group.
 - **Cheap, exact page reads.** `browser_snapshot` returns a compact outline of headings, text and interactive elements with refs (`[e12] button "Save"`). A Hacker News front page is about 3k tokens. Screenshots are there when layout matters.
+- **Several agents at once.** Run Codex in one terminal and Claude Code in another: both drive the same Chrome. Each session keeps its own current tab, and the popup shows which agent did what.
 - **Real input.** Clicks and keys go through the DevTools protocol, so the page receives trusted events. That matters for React apps and sites that ignore synthetic clicks.
 - **Safety first:**
   - The agent cannot type into password fields.
@@ -83,9 +84,13 @@ Then ask your agent something like *"open my GitHub notifications and summarize 
 | `browser_evaluate` | Run JavaScript in the page (off until you allow it in the popup) |
 | `browser_close` | Close an agent tab |
 
+## How several sessions share one browser
+
+Each agent session starts its own `tabtether` process. The first one listens on `127.0.0.1:47821`, and the extension connects to it. Later sessions find the port taken and join that first process, which relays their commands. If the first session ends, a remaining one takes over the port within a second or two, and the extension reconnects to it.
+
 ## Security model
 
-- The server listens on `127.0.0.1` only and accepts connections only from `chrome-extension://` origins that present the pairing token. A web page that opens `ws://127.0.0.1:47821` gets nowhere.
+- The server listens on `127.0.0.1` only. It accepts the extension from a `chrome-extension://` origin, and other agent sessions only with no Origin header, which browsers always send. Both must present the pairing token. A web page that opens `ws://127.0.0.1:47821` gets nowhere.
 - The token lives in `~/.tabtether/token`. Delete the file to rotate it.
 - The extension never acts on a tab outside the agent's set. You can see that set in the tab group and in the popup.
 - The page script runs in the extension's isolated world, so page scripts cannot see or tamper with it.
@@ -93,7 +98,6 @@ Then ask your agent something like *"open my GitHub notifications and summarize 
 
 ## Limitations
 
-- One agent session at a time per port. If a second session starts, its tools report the port as busy. Run it with `--port` and change the port in the popup.
 - Iframes are listed but not inspected.
 - Chrome shows its "is debugging this browser" bar while the agent clicks or types. That bar is the visible indicator, and its Cancel button pauses the agent.
 - Tested on Chrome. Edge and Brave are Chromium and should work, but are untested.
@@ -111,7 +115,6 @@ To use a local build in an agent, point the config at `node /path/to/tabtether/d
 
 ## Roadmap
 
-- Several agent sessions sharing one browser connection
 - Ask the user before sensitive actions (submit payment, send message)
 - Same-origin iframe snapshots
 - File uploads and downloads

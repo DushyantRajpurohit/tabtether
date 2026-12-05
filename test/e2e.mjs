@@ -36,34 +36,42 @@ const sw = context.serviceWorkers()[0] ?? (await context.waitForEvent("servicewo
 const setLocal = (values) => sw.evaluate((v) => chrome.storage.local.set(v), values);
 await setLocal({ token, port: bridgePort });
 
-// ---- MCP client -> server ----
+// ---- MCP clients -> servers (one per agent session, like separate Codex/Claude sessions) ----
 const home = mkdtempSync(join(tmpdir(), "tabtether-home-"));
-const client = new Client({ name: "e2e", version: "0" });
-await client.connect(
-  new StdioClientTransport({
-    command: process.execPath,
-    args: [join(root, "dist", "index.js")],
-    env: { ...process.env, TABTETHER_TOKEN: token, TABTETHER_PORT: String(bridgePort), TABTETHER_HOME: home },
-    stderr: "ignore",
-  }),
-);
 
-async function call(name, args = {}) {
-  const r = await client.callTool({ name, arguments: args });
-  const text = r.content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
-  return { ...r, text };
+async function connectAgent(clientName) {
+  const client = new Client({ name: clientName, version: "0" });
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: [join(root, "dist", "index.js")],
+      env: { ...process.env, TABTETHER_TOKEN: token, TABTETHER_PORT: String(bridgePort), TABTETHER_HOME: home },
+      stderr: "ignore",
+    }),
+  );
+  async function call(name, args = {}) {
+    const r = await client.callTool({ name, arguments: args });
+    const text = r.content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
+    return { ...r, text };
+  }
+  async function ok(name, args) {
+    const r = await call(name, args);
+    assert.ok(!r.isError, `${clientName}: ${name} failed: ${r.text}`);
+    return r;
+  }
+  async function fails(name, args, pattern) {
+    const r = await call(name, args);
+    assert.ok(r.isError, `${clientName}: ${name} should have failed but returned: ${r.text}`);
+    assert.match(r.text, pattern);
+    return r;
+  }
+  return { client, call, ok, fails };
 }
-async function ok(name, args) {
-  const r = await call(name, args);
-  assert.ok(!r.isError, `${name} failed: ${r.text}`);
-  return r;
-}
-async function fails(name, args, pattern) {
-  const r = await call(name, args);
-  assert.ok(r.isError, `${name} should have failed but returned: ${r.text}`);
-  assert.match(r.text, pattern);
-  return r;
-}
+
+const agentA = await connectAgent("e2e");
+const { client, ok, fails } = agentA;
+const extraAgents = [];
+
 function refOf(snapshot, pattern) {
   const line = snapshot.split("\n").find((l) => pattern.test(l));
   assert.ok(line, `No line matching ${pattern} in snapshot:\n${snapshot}`);
@@ -211,7 +219,41 @@ try {
     assert.match(r.text, /No agent tabs/);
   });
 
+  await step("a second agent session joins the same browser", async () => {
+    await ok("browser_open", { url: `${base}/` });
+    const b = await connectAgent("agent-b");
+    extraAgents.push(b);
+    const r = await b.ok("browser_open", { url: `${base}/page2.html` });
+    assert.match(r.text, /Page two/);
+    // Each session keeps its own current tab.
+    assert.match((await ok("browser_get_text", {})).text, /Fixture form/);
+    assert.match((await b.ok("browser_get_text", {})).text, /Second page/);
+    const tabs = (await ok("browser_tabs")).text;
+    assert.match(tabs, /\* \d+ +Fixture .*\(opened by e2e\)/);
+    assert.match(tabs, /^ +\d+ +Page two .*\(opened by agent-b\)/m);
+  });
+
+  await step("the extension knows which agents are connected", async () => {
+    const { sessions } = await sw.evaluate(() => chrome.storage.session.get("sessions"));
+    assert.deepEqual(sessions.map((x) => x.client).sort(), ["agent-b", "e2e"]);
+    const { activity } = await sw.evaluate(() => chrome.storage.session.get("activity"));
+    assert.ok(activity.some((a) => a.client === "agent-b" && a.method === "tabs.open"));
+  });
+
+  await step("when the first session exits, the next one takes over", async () => {
+    const b = extraAgents[0];
+    await client.close(); // agent A's server was the hub
+    const r = await b.ok("browser_snapshot", { mode: "interactive" });
+    assert.match(r.text, /Page two/);
+    const c = await connectAgent("agent-c"); // joins b, the new hub
+    extraAgents.push(c);
+    await c.ok("browser_open", { url: `${base}/` });
+    const { sessions } = await sw.evaluate(() => chrome.storage.session.get("sessions"));
+    assert.deepEqual(sessions.map((x) => x.client).sort(), ["agent-b", "agent-c"]);
+  });
+
   await step("a wrong token is rejected", async () => {
+    const { fails } = extraAgents[1];
     await setLocal({ token: "wrong-token-zzzzzzzzzzzz" });
     let status;
     for (let i = 0; i < 50 && status !== "bad-token"; i++) {
@@ -228,6 +270,7 @@ try {
   process.exitCode = 1;
 } finally {
   await client.close().catch(() => {});
+  for (const a of extraAgents) await a.client.close().catch(() => {});
   await context.close().catch(() => {});
   site.close();
   rmSync(profile, { recursive: true, force: true });
