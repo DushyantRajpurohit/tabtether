@@ -1,6 +1,6 @@
 {
   "name": "tabtether",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Let any MCP agent (Codex, Gemini CLI, Cursor, Claude...) use tabs you allow in your real Chrome.",
   "directories": {
     "test": "test"
