@@ -2,6 +2,8 @@
 
 Let any MCP agent use your real Chrome: Codex CLI, Gemini CLI, Cursor, VS Code, Claude Code, or your own.
 
+![tabtether demo: an agent opens Hacker News in an "agent" tab group, reads the page as an outline with refs, and clicks; refused actions; the extension popup](docs/demo.gif)
+
 tabtether is a Chrome extension plus a small MCP server. The agent works in tabs you allow, in the browser you already use and are signed in to. It does not launch a separate headless browser with an empty profile.
 
 ```
@@ -33,6 +35,8 @@ Claude Code:
 ```sh
 claude mcp add tabtether -- npx -y tabtether
 ```
+
+> **Windows:** wrap the command in `cmd /c` (`claude mcp add tabtether -- cmd /c npx -y tabtether`). If `npx` is slow on your machine, it can miss the agent's startup timeout. In that case, install once with `npm i -g tabtether` and use `cmd /c tabtether` as the command. It starts in a couple of seconds instead of `npx`'s registry check.
 
 Codex CLI (`~/.codex/config.toml`):
 
