@@ -1,0 +1,235 @@
+// End-to-end test: real Chromium + the extension + the MCP server + an MCP client.
+// Needs a Playwright Chromium build (npx playwright-core install chromium).
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright-core";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const extensionPath = join(root, "extension");
+const token = "test-token-0123456789abcdef";
+const bridgePort = 47900 + Math.floor(Math.random() * 90);
+
+// ---- fixture site ----
+const fixture = readFileSync(join(root, "test", "fixture.html"));
+const site = createServer((req, res) => {
+  res.setHeader("content-type", "text/html");
+  if (req.url === "/page2.html") res.end("<!doctype html><title>Page two</title><h1>Second page</h1>");
+  else res.end(fixture);
+});
+await new Promise((r) => site.listen(0, "127.0.0.1", r));
+const base = `http://127.0.0.1:${site.address().port}`;
+
+// ---- browser with the extension ----
+const profile = mkdtempSync(join(tmpdir(), "tabtether-profile-"));
+const context = await chromium.launchPersistentContext(profile, {
+  headless: true,
+  channel: "chromium",
+  args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`],
+});
+const sw = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
+const setLocal = (values) => sw.evaluate((v) => chrome.storage.local.set(v), values);
+await setLocal({ token, port: bridgePort });
+
+// ---- MCP client -> server ----
+const home = mkdtempSync(join(tmpdir(), "tabtether-home-"));
+const client = new Client({ name: "e2e", version: "0" });
+await client.connect(
+  new StdioClientTransport({
+    command: process.execPath,
+    args: [join(root, "dist", "index.js")],
+    env: { ...process.env, TABTETHER_TOKEN: token, TABTETHER_PORT: String(bridgePort), TABTETHER_HOME: home },
+    stderr: "ignore",
+  }),
+);
+
+async function call(name, args = {}) {
+  const r = await client.callTool({ name, arguments: args });
+  const text = r.content.filter((c) => c.type === "text").map((c) => c.text).join("\n");
+  return { ...r, text };
+}
+async function ok(name, args) {
+  const r = await call(name, args);
+  assert.ok(!r.isError, `${name} failed: ${r.text}`);
+  return r;
+}
+async function fails(name, args, pattern) {
+  const r = await call(name, args);
+  assert.ok(r.isError, `${name} should have failed but returned: ${r.text}`);
+  assert.match(r.text, pattern);
+  return r;
+}
+function refOf(snapshot, pattern) {
+  const line = snapshot.split("\n").find((l) => pattern.test(l));
+  assert.ok(line, `No line matching ${pattern} in snapshot:\n${snapshot}`);
+  return line.match(/\[(e\d+)\]/)[1];
+}
+
+let passed = 0;
+async function step(name, fn) {
+  const t = Date.now();
+  await fn();
+  passed++;
+  console.log(`  ok  ${name} (${Date.now() - t}ms)`);
+}
+
+try {
+  await step("lists tools", async () => {
+    const { tools } = await client.listTools();
+    assert.equal(tools.length, 13);
+  });
+
+  await step("opens a tab", async () => {
+    const r = await ok("browser_open", { url: `${base}/` });
+    assert.match(r.text, /Fixture/);
+  });
+
+  let snap;
+  await step("snapshot shows structure and refs, skips hidden", async () => {
+    snap = (await ok("browser_snapshot", {})).text;
+    assert.match(snap, /navigation "Primary":/);
+    assert.match(snap, /heading\[1\] "Fixture form"/);
+    assert.match(snap, /textbox "Name"/);
+    assert.match(snap, /password "Password" \(empty\)/);
+    assert.match(snap, /checkbox "I agree" unchecked/);
+    assert.match(snap, /combobox "Color" value="Red" options: Red \| Green \| Blue/);
+    assert.match(snap, /button "Shadow button"/);
+    assert.match(snap, /textbox "Editor"/);
+    assert.match(snap, /link "Second page" → \/page2\.html/);
+    assert.doesNotMatch(snap, /Invisible button/);
+    assert.match(snap, /untrusted/i);
+  });
+
+  await step("types with real input events and clicks with trusted events", async () => {
+    await ok("browser_type", { ref: refOf(snap, /textbox "Name"/), text: "Ada Lovelace" });
+    await ok("browser_click", { ref: refOf(snap, /button "Save"/) });
+    const text = (await ok("browser_get_text", {})).text;
+    assert.match(text, /Saved: Ada Lovelace/);
+    assert.match(text, /Live: Ada Lovelace/);
+  });
+
+  await step("clear replaces the field's contents", async () => {
+    await ok("browser_type", { ref: refOf(snap, /textbox "Name"/), text: "Grace" });
+    const s = (await ok("browser_snapshot", { mode: "interactive" })).text;
+    assert.match(s, /textbox "Name" value="Grace"/);
+  });
+
+  await step("submit presses Enter", async () => {
+    await ok("browser_type", { ref: refOf(snap, /textbox "Name"/), text: "Hopper", submit: true });
+    await ok("browser_wait_for", { text: "Submitted: Hopper", timeoutSeconds: 5 });
+  });
+
+  await step("refuses password fields", async () => {
+    await fails("browser_type", { ref: refOf(snap, /password "Password"/), text: "hunter2" }, /password field/);
+  });
+
+  await step("checkbox click toggles state", async () => {
+    await ok("browser_click", { ref: refOf(snap, /checkbox "I agree"/) });
+    const s = (await ok("browser_snapshot", { mode: "interactive" })).text;
+    assert.match(s, /checkbox "I agree" checked/);
+  });
+
+  await step("clicks inside shadow DOM", async () => {
+    await ok("browser_click", { ref: refOf(snap, /button "Shadow button"/) });
+    await ok("browser_wait_for", { text: "Shadow clicked", timeoutSeconds: 3 });
+  });
+
+  await step("warns when another element covers the target", async () => {
+    const r = await ok("browser_click", { ref: refOf(snap, /button "Covered button"/) });
+    assert.match(r.text, /another element \(div#overlay\)/);
+  });
+
+  await step("press_key works", async () => {
+    await ok("browser_click", { ref: refOf(snap, /textbox "Notes"/) });
+    await ok("browser_press_key", { key: "Shift+h" });
+    await ok("browser_press_key", { key: "i" });
+    const s = (await ok("browser_snapshot", { mode: "interactive" })).text;
+    assert.match(s, /textbox "Notes" value="Hi"/);
+  });
+
+  await step("scrolls", async () => {
+    const r = await ok("browser_scroll", { direction: "down", amount: 1 });
+    assert.match(r.text, /Page at [1-9]\d* of/);
+  });
+
+  await step("takes a screenshot", async () => {
+    const r = await ok("browser_screenshot", {});
+    const img = r.content.find((c) => c.type === "image");
+    assert.equal(img.mimeType, "image/png");
+    assert.ok(Buffer.from(img.data, "base64").length > 1000);
+  });
+
+  await step("stale refs give a clear error", async () => {
+    await ok("browser_click", { ref: refOf(snap, /link "Second page"/) });
+    const tabs = (await ok("browser_tabs")).text;
+    assert.match(tabs, /Page two/);
+    await fails("browser_click", { ref: refOf(snap, /button "Save"/) }, /Unknown ref .* new browser_snapshot/);
+  });
+
+  await step("navigate back", async () => {
+    const r = await ok("browser_navigate", { action: "back" });
+    assert.match(r.text, /Fixture/);
+  });
+
+  await step("evaluate is off until the user allows it", async () => {
+    await fails("browser_evaluate", { expression: "1+1" }, /turned off/);
+    await setLocal({ allowEvaluate: true });
+    const r = await ok("browser_evaluate", { expression: "document.title" });
+    assert.match(r.text, /"Fixture"/);
+    await setLocal({ allowEvaluate: false });
+  });
+
+  await step("blocked sites are refused", async () => {
+    await setLocal({ blockedSites: ["blocked.example"] });
+    await fails("browser_navigate", { url: "https://www.blocked.example/x" }, /blocked the agent/);
+    await fails("browser_open", { url: "javascript:alert(1)" }, /Only http and https/);
+    await setLocal({ blockedSites: [] });
+  });
+
+  await step("tabs the user did not share are off limits", async () => {
+    const other = await context.newPage();
+    await other.goto(`${base}/page2.html`);
+    const tabId = await sw.evaluate(async () => (await chrome.tabs.query({ title: "Page two" }))[0].id);
+    await fails("browser_snapshot", { tabId }, /not shared with the agent/);
+    await other.close();
+  });
+
+  await step("pause stops everything", async () => {
+    await setLocal({ paused: true });
+    await fails("browser_snapshot", {}, /paused/);
+    await setLocal({ paused: false });
+  });
+
+  await step("closes the tab", async () => {
+    await ok("browser_close", {});
+    const r = await ok("browser_tabs");
+    assert.match(r.text, /No agent tabs/);
+  });
+
+  await step("a wrong token is rejected", async () => {
+    await setLocal({ token: "wrong-token-zzzzzzzzzzzz" });
+    let status;
+    for (let i = 0; i < 50 && status !== "bad-token"; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      status = (await sw.evaluate(() => chrome.storage.session.get("status"))).status;
+    }
+    assert.equal(status, "bad-token");
+    await fails("browser_tabs", {}, /not connected/);
+  });
+
+  console.log(`\n${passed} passed`);
+} catch (err) {
+  console.error(`\nFAILED after ${passed} passed:\n`, err);
+  process.exitCode = 1;
+} finally {
+  await client.close().catch(() => {});
+  await context.close().catch(() => {});
+  site.close();
+  rmSync(profile, { recursive: true, force: true });
+  rmSync(home, { recursive: true, force: true });
+}

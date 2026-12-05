@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>tabtether</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <h1>tabtether</h1>
+    <span id="status" class="pill">…</span>
+  </header>
+  <p id="statusDetail" class="detail" hidden></p>
+
+  <section id="pairing" hidden>
+    <label for="token">Pairing token</label>
+    <p class="hint">Run <code>npx tabtether token</code> and paste the output.</p>
+    <div class="row">
+      <input id="token" type="password" autocomplete="off" spellcheck="false">
+      <button id="saveToken">Connect</button>
+    </div>
+  </section>
+
+  <section>
+    <div class="row between">
+      <div>
+        <div class="label">This tab</div>
+        <div id="tabState" class="hint"></div>
+      </div>
+      <button id="shareTab"></button>
+    </div>
+  </section>
+
+  <section>
+    <label class="toggle"><input id="paused" type="checkbox"> Pause the agent <span class="hint">(refuses every action)</span></label>
+    <label class="toggle"><input id="allowEvaluate" type="checkbox"> Allow the agent to run JavaScript in pages</label>
+  </section>
+
+  <section>
+    <label for="blockedSites">Blocked sites</label>
+    <p class="hint">One domain per line. Subdomains are blocked too.</p>
+    <textarea id="blockedSites" rows="3" spellcheck="false" placeholder="mail.google.com&#10;mybank.com"></textarea>
+  </section>
+
+  <section>
+    <div class="label">Recent agent actions</div>
+    <ol id="activity"></ol>
+  </section>
+
+  <details>
+    <summary>Connection settings</summary>
+    <div class="row">
+      <label for="port">Port</label>
+      <input id="port" type="number" min="1024" max="65535">
+      <button id="savePort">Save</button>
+    </div>
+    <button id="changeToken" class="link">Change pairing token</button>
+  </details>
+
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Fixture</title>
+<style>
+  body { font-family: sans-serif; }
+  .tall { height: 2500px; }
+  #cover-wrap { position: relative; height: 40px; }
+  #covered { position: absolute; inset: 0; }
+  #overlay { position: absolute; inset: 0; background: rgba(0,0,0,.1); }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+  <nav aria-label="Primary"><a href="/page2.html">Second page</a> <a href="https://example.com/">External</a></nav>
+  <main>
+    <h1>Fixture form</h1>
+    <p>Fill in the form and press Save.</p>
+    <form id="f" onsubmit="event.preventDefault(); document.getElementById('out').textContent = 'Submitted: ' + document.getElementById('name').value;">
+      <label for="name">Name</label> <input id="name" placeholder="Your name">
+      <label for="pw">Password</label> <input id="pw" type="password">
+      <label><input id="agree" type="checkbox"> I agree</label>
+      <label for="color">Color</label>
+      <select id="color"><option>Red</option><option>Green</option><option>Blue</option></select>
+      <textarea aria-label="Notes"></textarea>
+      <button type="submit">Submit form</button>
+    </form>
+    <button id="save" type="button">Save</button>
+    <div id="out" role="status"></div>
+    <div id="live"></div>
+    <div id="cover-wrap"><button id="covered">Covered button</button><div id="overlay"></div></div>
+    <div class="hidden"><button>Invisible button</button></div>
+    <my-widget></my-widget>
+    <div contenteditable="true" aria-label="Editor"></div>
+    <div class="tall"></div>
+    <p id="bottom">Bottom of page</p>
+  </main>
+  <script>
+    // Only trusted (real) events count, like many sites' anti-bot or React handlers.
+    document.getElementById('save').addEventListener('click', (e) => {
+      document.getElementById('out').textContent = (e.isTrusted ? 'Saved: ' : 'UNTRUSTED: ') + document.getElementById('name').value;
+    });
+    document.getElementById('name').addEventListener('input', (e) => {
+      document.getElementById('live').textContent = 'Live: ' + e.target.value;
+    });
+    customElements.define('my-widget', class extends HTMLElement {
+      constructor() {
+        super();
+        const root = this.attachShadow({ mode: 'open' });
+        root.innerHTML = '<button>Shadow button</button>';
+        root.querySelector('button').addEventListener('click', () => {
+          document.getElementById('out').textContent = 'Shadow clicked';
+        });
+      }
+    });
+  </script>
+</body>
+</html>
