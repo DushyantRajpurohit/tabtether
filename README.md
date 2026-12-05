@@ -1,4 +1,4 @@
-# tabtether
+# <img src="docs/logo.svg" width="36" height="36" align="top" alt=""> tabtether
 
 Let any MCP agent use your real Chrome: Codex CLI, Gemini CLI, Cursor, VS Code, Claude Code, or your own.
 
@@ -91,6 +91,12 @@ Then ask your agent something like *"open my GitHub notifications and summarize 
 ## How several sessions share one browser
 
 Each agent session starts its own `tabtether` process. The first one listens on `127.0.0.1:47821`, and the extension connects to it. Later sessions find the port taken and join that first process, which relays their commands. If the first session ends, a remaining one takes over the port within a second or two, and the extension reconnects to it.
+
+## The popup
+
+Click the toolbar icon to see which agents are connected, share or stop sharing the current tab, pause every agent with one switch, block sites, and read the log of recent actions. It follows your system's light or dark mode.
+
+<img src="docs/popup.png" width="740" alt="The tabtether popup in light mode, connected to codex and claude-code, and in dark mode with the agent paused">
 
 ## Security model
 

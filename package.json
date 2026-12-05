@@ -9,7 +9,9 @@
     "build": "tsc",
     "prepare": "tsc",
     "test": "npm run build && node test/e2e.mjs",
-    "check:sites": "node test/real-sites.mjs"
+    "check:sites": "node test/real-sites.mjs",
+    "icons": "node scripts/icons.mjs",
+    "shots:popup": "node scripts/popup-shots.mjs"
   },
   "keywords": [
     "mcp",
@@ -29,6 +31,7 @@
   "devDependencies": {
     "@types/node": "^26.6.11",
     "@types/ws": "^8.18.2",
+    "axe-core": "^4.14.1",
     "playwright-core": "^1.65.2",
     "typescript": "^7.0.2"
   },

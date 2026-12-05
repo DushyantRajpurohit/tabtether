@@ -5,6 +5,7 @@ const STATUS_TEXT = {
   disconnected: "Waiting for agent",
   "needs-token": "Needs token",
   "bad-token": "Wrong token",
+  paused: "Paused",
 };
 
 let activeTab = null;
@@ -13,18 +14,22 @@ async function render() {
   const local = await chrome.storage.local.get(["token", "port", "paused", "allowEvaluate", "blockedSites"]);
   const sess = await chrome.storage.session.get(["status", "statusDetail", "agentTabs", "activity", "sessions"]);
   const status = sess.status || (local.token ? "disconnected" : "needs-token");
+  // Pausing is the user's stop button, so once paused that is what the pill shows.
+  const shown = local.paused && (status === "connected" || status === "disconnected") ? "paused" : status;
 
   const pill = $("status");
-  pill.textContent = STATUS_TEXT[status] || status;
-  pill.className = "pill " + status;
+  pill.textContent = STATUS_TEXT[shown] || shown;
+  pill.className = "pill " + shown;
   const agents = [...new Set((sess.sessions || []).map((x) => x.client))];
   const detail =
     sess.statusDetail ||
-    (status === "disconnected"
-      ? "The extension connects when an agent starts the tabtether MCP server."
-      : status === "connected" && agents.length
-        ? `${agents.length === 1 ? "Agent" : `${agents.length} agents`}: ${agents.join(", ")}`
-        : "");
+    (shown === "paused"
+      ? "Every agent action is refused."
+      : status === "disconnected"
+        ? "Connects when an agent session starts."
+        : status === "connected" && agents.length
+          ? `${agents.length === 1 ? "Agent" : `${agents.length} agents`}: ${agents.join(", ")}`
+          : "");
   $("statusDetail").textContent = detail;
   $("statusDetail").hidden = !detail;
   $("pairing").hidden = !(status === "needs-token" || status === "bad-token");
@@ -36,8 +41,15 @@ async function render() {
 
   const shared = activeTab && (sess.agentTabs || []).includes(activeTab.id);
   const scriptable = activeTab && /^https?:/.test(activeTab.url || "");
+  let host = "This page";
+  try {
+    host = new URL(activeTab.url).hostname || host;
+  } catch {
+    // chrome:// and other internal pages keep the generic label
+  }
+  $("tabHost").textContent = scriptable ? host : "This page";
   $("tabState").textContent = !scriptable
-    ? "Agents cannot use this kind of page."
+    ? "Agents can't use browser pages."
     : shared
       ? "The agent can use this tab."
       : "The agent cannot see this tab.";

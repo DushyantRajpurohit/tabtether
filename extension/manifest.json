@@ -4,8 +4,32 @@
   "version": "0.1.0",
   "description": "Let AI agents (Codex, Gemini CLI, Cursor, Claude and other MCP clients) use tabs you allow in your real Chrome.",
   "minimum_chrome_version": "120",
-  "permissions": ["tabs", "tabGroups", "scripting", "debugger", "storage", "alarms"],
-  "host_permissions": ["<all_urls>"],
-  "background": { "service_worker": "background.js" },
-  "action": { "default_title": "tabtether", "default_popup": "popup.html" }
+  "permissions": [
+    "tabs",
+    "tabGroups",
+    "scripting",
+    "debugger",
+    "storage",
+    "alarms"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "tabtether",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    },
+    "default_popup": "popup.html"
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  }
 }

@@ -1,70 +1,309 @@
+/* tabtether popup: Apple System Settings grammar. Tokens and rationale in DESIGN.md. */
 :root {
   color-scheme: light dark;
-  --fg: #1f2328;
-  --muted: #59636e;
-  --line: #d1d9e0;
-  --bg: #ffffff;
-  --accent: #0969da;
+  --ground: #f2f2f7;
+  --card: #ffffff;
+  --ink: #1d1d1f;
+  --muted: #6e6e73;
+  --line: rgba(60, 60, 67, 0.16);
+  --fill: rgba(120, 120, 128, 0.14);      /* neutral control fill (fields, off switch) */
+  --fill-strong: rgba(120, 120, 128, 0.22);
+  --accent: #0b7a8c;                      /* brand cyan, text-safe on white */
+  --accent-fill: #0e8ea3;
+  --on-accent: #ffffff;
+  --green: #248a3d;
+  --orange: #b25000;
+  --orange-fill: #ff9500;
+  --red: #d70015;
+  --material: rgba(242, 242, 247, 0.72);
+  --spring: cubic-bezier(0.32, 1.25, 0.5, 1);
+  --ease: cubic-bezier(0.25, 0.1, 0.25, 1);
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --fg: #e6edf3; --muted: #9198a1; --line: #3d444d; --bg: #151b23; --accent: #4493f8; }
+  :root {
+    --ground: #1c1c1e;
+    --card: #2c2c2e;
+    --ink: #f5f5f7;
+    --muted: #98989d;
+    --line: rgba(235, 235, 245, 0.12);
+    --fill: rgba(120, 120, 128, 0.24);
+    --fill-strong: rgba(120, 120, 128, 0.36);
+    --accent: #5ad4e6;
+    --accent-fill: #1fb3c9;
+    --on-accent: #062a30;
+    --green: #30d158;
+    --orange: #ff9f0a;
+    --orange-fill: #ff9f0a;
+    --red: #ff6961;
+    --material: rgba(28, 28, 30, 0.72);
+  }
 }
+
 * { box-sizing: border-box; }
+html { background: var(--ground); }
 body {
-  width: 340px;
+  width: 360px;
   margin: 0;
-  padding: 12px 14px 14px;
-  font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
-  color: var(--fg);
-  background: var(--bg);
+  font: 13px/1.38 var(--sans);
+  letter-spacing: -0.003em;
+  color: var(--ink);
+  background: var(--ground);
+  -webkit-font-smoothing: antialiased;
 }
-header { display: flex; align-items: center; justify-content: space-between; }
-h1 { font-size: 15px; margin: 0; font-weight: 600; }
-section { padding: 10px 0; border-top: 1px solid var(--line); }
-header + .detail, header { margin-bottom: 8px; }
-.pill { font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
-.pill.connected { color: #1a7f37; border-color: #1a7f37; }
-.pill.needs-token { color: #9a6700; border-color: #9a6700; }
-.pill.bad-token { color: #cf222e; border-color: #cf222e; }
-.detail { margin: 0 0 8px; color: var(--muted); }
-label, .label { display: block; font-weight: 600; margin-bottom: 2px; }
-.hint { color: var(--muted); font-weight: 400; margin: 0 0 6px; }
-.row { display: flex; gap: 6px; align-items: center; }
-.row.between { justify-content: space-between; }
-.row .hint { margin: 0; }
-input[type="password"], input[type="number"], textarea {
-  flex: 1;
-  min-width: 0;
-  font: inherit;
-  color: inherit;
-  background: transparent;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 5px 8px;
+[hidden] { display: none !important; }
+code { font: 12px var(--mono); padding: 1px 5px; border-radius: 5px; color: var(--ink); background: var(--fill); }
+
+/* ---------- material header ---------- */
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 14px 12px;
+  background: var(--ground);
+  backdrop-filter: saturate(180%) blur(20px);
+  /* The hairline and translucency arrive as content scrolls underneath: a scroll timeline, no JS. */
+  animation: bar-scrolled linear both;
+  animation-timeline: scroll(root);
+  animation-range: 0 20px;
 }
-textarea { width: 100%; resize: vertical; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
-button {
-  font: inherit;
-  padding: 5px 10px;
-  border-radius: 6px;
-  border: 1px solid var(--line);
+@keyframes bar-scrolled {
+  to { background: var(--material); box-shadow: 0 0.5px 0 var(--line); }
+}
+.mark { display: block; width: 28px; height: 28px; }
+.titles { min-width: 0; }
+h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.2; }
+.detail {
+  margin: 1px 0 0;
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.pill {
+  --c: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px 3px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  /* text pulled toward ink so every state clears 4.5:1 on its own tint */
+  color: color-mix(in srgb, var(--c) 72%, var(--ink));
+  background: color-mix(in srgb, var(--c) 14%, transparent);
+}
+.pill::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
+.pill.connected { --c: var(--green); }
+.pill.needs-token, .pill.paused { --c: var(--orange); }
+.pill.bad-token { --c: var(--red); }
+/* Live means live: the dot breathes only while an agent is attached. */
+.pill.connected::before { animation: breathe 2.4s var(--ease) infinite; }
+@keyframes breathe { 50% { opacity: 0.45; } }
+
+/* ---------- grouped inset lists ---------- */
+main { padding: 2px 14px 16px; }
+.section { margin-top: 16px; }
+.section:first-child { margin-top: 6px; }
+h2, summary {
+  margin: 0 0 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.group {
+  background: var(--card);
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 0 0 0.5px var(--line);
+  transition: box-shadow 0.2s var(--ease);
+}
+.group:has(textarea:focus-visible), .group:has(input:not([role="switch"]):focus-visible) {
+  box-shadow: 0 0 0 0.5px var(--line), 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.foot { margin: 6px 12px 0; font-size: 11.5px; color: var(--muted); }
+
+.row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 12px;
+  width: 100%;
+  border: 0;
   background: transparent;
   color: inherit;
+  font: inherit;
+  text-align: left;
+}
+/* iOS-style hairlines, inset to where the text starts */
+.row + .row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 12px;
+  right: 0;
+  height: 0.5px;
+  background: var(--line);
+}
+.row.interactive { cursor: pointer; transition: background-color 0.15s var(--ease); }
+.row.interactive:hover { background: var(--fill); }
+.row.interactive:active { background: var(--fill-strong); }
+.text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.primary { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.secondary { font-size: 11.5px; color: var(--muted); }
+.spacer { flex: 1; }
+.link { color: var(--accent); justify-content: flex-start; }
+
+/* ---------- controls ---------- */
+.btn {
+  flex: none;
+  min-height: 28px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 999px;
+  font: 500 12.5px/28px var(--sans);
   cursor: pointer;
   white-space: nowrap;
+  transition: background-color 0.15s var(--ease), scale 0.22s var(--spring);
 }
-button:hover:not(:disabled) { border-color: var(--accent); }
-button:disabled { opacity: 0.5; cursor: default; }
-button.link { border: 0; padding: 6px 0 0; color: var(--accent); }
-.toggle { display: flex; gap: 6px; align-items: baseline; font-weight: 400; margin: 2px 0; }
-.toggle .hint { margin: 0; }
-ol { list-style: none; margin: 4px 0 0; padding: 0; max-height: 150px; overflow-y: auto; }
-li { display: grid; grid-template-columns: auto 1fr; gap: 6px; padding: 2px 0; font-size: 12px; }
-li time { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-li .what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-li.failed .what { color: #cf222e; }
-li.empty { display: block; color: var(--muted); }
-code { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
-details { border-top: 1px solid var(--line); padding-top: 8px; }
-summary { cursor: pointer; color: var(--muted); margin-bottom: 6px; }
-details .row label { margin: 0; font-weight: 400; }
+.btn:active:not(:disabled) { scale: 0.96; }
+.btn:disabled { opacity: 0.4; cursor: default; }
+.btn.tinted { color: color-mix(in srgb, var(--accent) 82%, var(--ink)); background: color-mix(in srgb, var(--accent-fill) 14%, transparent); }
+.btn.tinted:hover:not(:disabled) { background: color-mix(in srgb, var(--accent-fill) 24%, transparent); }
+.btn.filled { color: var(--on-accent); background: var(--accent); }
+.btn.filled:hover { background: color-mix(in srgb, var(--accent) 86%, var(--ink)); }
+/* Sharing is on: the way out is neutral, not a call to action. */
+#shareTab[data-shared="1"] { color: var(--ink); background: var(--fill); }
+#shareTab[data-shared="1"]:hover { background: var(--fill-strong); }
+.btn:focus-visible, .row.interactive:focus-visible, summary:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: 2px;
+}
+.row.interactive:focus-visible { outline-offset: -3px; }
+
+.switch {
+  appearance: none;
+  flex: none;
+  position: relative;
+  width: 38px;
+  height: 22px;
+  margin: 0;
+  border-radius: 999px;
+  background: var(--fill-strong);
+  cursor: pointer;
+  transition: background-color 0.2s var(--ease);
+}
+.switch::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+  transition: translate 0.24s var(--spring), width 0.18s var(--ease);
+}
+.switch:checked { background: var(--accent-fill); }
+.switch.warn:checked { background: var(--orange-fill); }
+.switch:checked::before { translate: 16px 0; }
+/* The thumb stretches while pressed, like iOS. */
+.row:active .switch::before, .switch:active::before { width: 22px; }
+.row:active .switch:checked::before, .switch:checked:active::before { translate: 12px 0; }
+.switch:focus-visible { outline: 3px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 2px; }
+
+input[type="password"], input[type="number"] {
+  font: 12.5px var(--mono);
+  color: inherit;
+  border: 0;
+  outline: none;
+}
+.field-row input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 7px;
+  background: var(--fill);
+}
+.field-row input::placeholder { font-family: var(--sans); color: var(--muted); }
+input[type="number"] {
+  width: 78px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: var(--fill);
+  text-align: right;
+}
+textarea {
+  font: 13px/1.5 var(--sans);
+  color: inherit;
+  border: 0;
+  outline: none;
+  display: block;
+  width: 100%;
+  min-height: 72px;
+  padding: 10px 12px;
+  resize: vertical;
+  background: transparent;
+}
+textarea::placeholder { color: var(--muted); font-style: italic; }
+
+/* ---------- activity log ---------- */
+.log { list-style: none; margin: 0; padding: 0; max-height: 176px; overflow-y: auto; }
+.log li {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px;
+  align-items: baseline;
+  padding: 7px 12px;
+  font-size: 12px;
+}
+.log li + li::before { content: ""; position: absolute; top: 0; left: 12px; right: 0; height: 0.5px; background: var(--line); }
+.log time { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.log .what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.log li.failed .what { color: var(--red); }
+.log li.empty { display: block; padding: 12px; color: var(--muted); text-align: center; }
+
+/* ---------- connection disclosure ---------- */
+.connection summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+  cursor: pointer;
+  border-radius: 6px;
+  width: fit-content;
+  padding-right: 4px;
+}
+.connection summary::-webkit-details-marker { display: none; }
+.connection summary::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.6px solid currentColor;
+  border-bottom: 1.6px solid currentColor;
+  rotate: -45deg;
+  transition: rotate 0.22s var(--spring);
+}
+.connection[open] summary::before { rotate: 45deg; }
+.connection summary:hover { color: var(--ink); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before { animation: none !important; transition: none !important; }
+  .bar { background: var(--material); box-shadow: 0 0.5px 0 var(--line); }
+}
