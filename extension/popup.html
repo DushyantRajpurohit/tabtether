@@ -46,10 +46,17 @@
       <div class="group">
         <label class="row interactive">
           <span class="text">
-            <span class="primary">Pause agent</span>
-            <span class="secondary">Refuses every action until you switch it off</span>
+            <span class="primary">Pause all agents</span>
+            <span class="secondary">Refuses every action<span id="pauseKeyWrap" hidden> · <kbd id="pauseKey"></kbd></span></span>
           </span>
           <input id="paused" class="switch warn" type="checkbox" role="switch">
+        </label>
+        <label class="row interactive">
+          <span class="text">
+            <span class="primary">Ask before new sites</span>
+            <span class="secondary">Agents need your OK for each site they use</span>
+          </span>
+          <input id="askNewSites" class="switch" type="checkbox" role="switch">
         </label>
         <label class="row interactive">
           <span class="text">
@@ -59,6 +66,14 @@
           <input id="allowEvaluate" class="switch" type="checkbox" role="switch">
         </label>
       </div>
+    </section>
+
+    <section class="section" aria-labelledby="h-allowed">
+      <h2 id="h-allowed">Allowed sites</h2>
+      <div class="group">
+        <textarea id="allowedSites" rows="2" spellcheck="false" aria-labelledby="h-allowed" aria-describedby="allowed-foot" placeholder="None yet. You add sites by choosing Always allow."></textarea>
+      </div>
+      <p id="allowed-foot" class="foot">Agents use these without asking. Subdomains are included.</p>
     </section>
 
     <section class="section" aria-labelledby="h-blocked">

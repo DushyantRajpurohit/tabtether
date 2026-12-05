@@ -184,7 +184,7 @@ export class Bridge {
       if (typeof msg.id !== "number" || typeof msg.method !== "string") return;
       const id = msg.id;
       const params = { ...(msg.params ?? {}), session: this.agents.get(ws) };
-      this.dispatch(msg.method, params, Math.min(msg.timeoutMs ?? 30_000, 120_000)).then(
+      this.dispatch(msg.method, params, Math.min(msg.timeoutMs ?? 90_000, 120_000)).then(
         (result) => send(ws, { id, result }),
         (err: Error) => send(ws, { id, error: err.message }),
       );
@@ -289,7 +289,8 @@ export class Bridge {
     return a.length === b.length && timingSafeEqual(a, b);
   }
 
-  async call<T = unknown>(method: string, params: Record<string, unknown> = {}, timeoutMs = 30_000): Promise<T> {
+  // 90 s by default: a call can wait up to 60 s while the user decides whether to allow a new site.
+  async call<T = unknown>(method: string, params: Record<string, unknown> = {}, timeoutMs = 90_000): Promise<T> {
     await this.start();
     if (this.mode === "hub") {
       return (await this.dispatch(method, { ...params, session: this.session }, timeoutMs)) as T;

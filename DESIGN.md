@@ -112,3 +112,21 @@ Mono (log, fields): `ui-monospace, "SF Mono", "Cascadia Mono", Consolas`.
 
 ### Still or moving
 The popup is a utility, so it is still at rest, except for the live dot, by decision.
+
+## Positioning (2026-12-05)
+**Give your agent a tab, not your browser.** Several agents in one browser is no longer distinctive: other tools ship colour-coded multi-session groups. Scope is what sets tabtether apart. Other tools hand an agent the whole profile, while tabtether starts from nothing: its own tabs, sites you allow, and one key to stop it.
+
+## Site question window
+- **Form:** a macOS-style alert in its own 380 × 400 popup window, centred over the last-focused Chrome window.
+- **Content:** the app tile, then the title "**claude-code** wants to use / **mybank.com**", with the site on its own line at 17 px. One sentence below says what allowing means.
+- **Buttons, stacked full width:**
+  1. **Allow until Chrome closes:** filled, the least permanent yes.
+  2. **Always allow:** tinted.
+  3. **Don't allow:** neutral.
+- **No default button.** The window takes focus while the user may be typing elsewhere, so Enter must never approve. Escape and closing the window count as Don't allow.
+- **Timeout:** a footnote counts down. No answer in 60 s counts as Don't allow.
+
+## Pause shortcut
+- Alt+Shift+P toggles pause for every agent.
+- While paused, the badge shows **II** on orange (#b25000) and outranks the connection badge.
+- The popup shows the user's actual shortcut as a `kbd` chip in the Pause row.

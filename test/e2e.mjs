@@ -78,6 +78,19 @@ function refOf(snapshot, pattern) {
   return line.match(/\[(e\d+)\]/)[1];
 }
 
+// Runs an agent call that should make the extension ask about a site, then answers the
+// question window like a user would: a button ("once", "always", "deny") or closing it.
+async function answerSite(decision, run, question) {
+  const opened = context.waitForEvent("page", { predicate: (p) => p.url().includes("/prompt.html"), timeout: 10_000 });
+  const result = run();
+  const prompt = await opened;
+  await prompt.waitForSelector("h1");
+  if (question) assert.match((await prompt.textContent("h1")).replace(/\s+/g, " "), question);
+  if (decision === "close") await prompt.close();
+  else await prompt.click(`[data-decision="${decision}"]`);
+  return result;
+}
+
 let passed = 0;
 async function step(name, fn) {
   const t = Date.now();
@@ -92,9 +105,24 @@ try {
     assert.equal(tools.length, 13);
   });
 
-  await step("opens a tab", async () => {
-    const r = await ok("browser_open", { url: `${base}/` });
+  await step("asks before a new site; Don't allow refuses", async () => {
+    const r = await answerSite("deny", () => agentA.call("browser_open", { url: `${base}/` }), /e2e wants to use 127\.0\.0\.1/);
+    assert.ok(r.isError);
+    assert.match(r.text, /did not allow the agent on 127\.0\.0\.1/);
+  });
+
+  await step("closing the question counts as Don't allow", async () => {
+    const r = await answerSite("close", () => agentA.call("browser_open", { url: `${base}/` }));
+    assert.ok(r.isError);
+    assert.match(r.text, /did not allow/);
+  });
+
+  await step("opens a tab once the user allows the site", async () => {
+    const r = await answerSite("once", () => agentA.call("browser_open", { url: `${base}/` }));
+    assert.ok(!r.isError, r.text);
     assert.match(r.text, /Fixture/);
+    const { approvedSites } = await sw.evaluate(() => chrome.storage.session.get("approvedSites"));
+    assert.deepEqual(approvedSites, ["127.0.0.1"]);
   });
 
   let snap;
@@ -211,6 +239,28 @@ try {
     await setLocal({ paused: true });
     await fails("browser_snapshot", {}, /paused/);
     await setLocal({ paused: false });
+  });
+
+  await step("the keyboard shortcut pauses and resumes every agent", async () => {
+    const commands = await sw.evaluate(() => chrome.commands.getAll());
+    assert.ok(commands.some((c) => c.name === "toggle-pause"));
+    assert.equal(await sw.evaluate(() => togglePause()), true); // what the shortcut runs
+    await fails("browser_snapshot", {}, /paused/);
+    assert.equal(await sw.evaluate(() => chrome.action.getBadgeText({})), "II");
+    assert.equal(await sw.evaluate(() => togglePause()), false);
+    await ok("browser_snapshot", { mode: "interactive" });
+    assert.equal(await sw.evaluate(() => chrome.action.getBadgeText({})), "ON");
+  });
+
+  await step("Always allow remembers the site", async () => {
+    const other = `http://localhost:${new URL(base).port}/page2.html`;
+    const r = await answerSite("always", () => agentA.call("browser_navigate", { url: other }), /e2e wants to use localhost/);
+    assert.ok(!r.isError, r.text);
+    assert.match(r.text, /Page two/);
+    const { allowedSites } = await sw.evaluate(() => chrome.storage.local.get("allowedSites"));
+    assert.deepEqual(allowedSites, ["localhost"]);
+    await ok("browser_get_text", {}); // no second question
+    await ok("browser_navigate", { action: "back" });
   });
 
   await step("closes the tab", async () => {

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <title>tabtether</title>
+  <link rel="stylesheet" href="popup.css">
+  <link rel="stylesheet" href="prompt.css">
+</head>
+<body class="prompt">
+  <main class="sheet" aria-labelledby="question" aria-describedby="explain">
+    <img class="app" src="icons/icon.svg" alt="" width="52" height="52">
+    <h1 id="question"><span id="agent">An agent</span> wants to use <span id="site" class="site">this site</span></h1>
+    <p id="explain" class="explain">It could read pages on this site and click, type and navigate in its own tabs, signed in as you.</p>
+    <div class="choices">
+      <button class="btn filled" type="button" data-decision="once">Allow until Chrome closes</button>
+      <button class="btn tinted" type="button" data-decision="always">Always allow</button>
+      <button class="btn plain" type="button" data-decision="deny">Don't allow</button>
+    </div>
+    <p class="foot" id="countdown" aria-live="off"></p>
+  </main>
+  <script src="prompt.js"></script>
+</body>
+</html>

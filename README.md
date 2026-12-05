@@ -1,28 +1,36 @@
 # <img src="docs/logo.svg" width="36" height="36" align="top" alt=""> tabtether
 
-Let any MCP agent use your real Chrome: Codex CLI, Gemini CLI, Cursor, VS Code, Claude Code, or your own.
+**Give your agent a tab, not your browser.**
 
-![tabtether demo: an agent opens Hacker News in an "agent" tab group, reads the page as an outline with refs, and clicks; refused actions; the extension popup](docs/demo.gif)
+tabtether lets any MCP agent (Codex CLI, Gemini CLI, Cursor, VS Code, Claude Code, or your own) work in your real, signed-in Chrome, but only in the tabs and on the sites you hand it. You can see that fence, and one shortcut stops every agent.
 
-tabtether is a Chrome extension plus a small MCP server. The agent works in tabs you allow, in the browser you already use and are signed in to. It does not launch a separate headless browser with an empty profile.
+![tabtether demo: Chrome asks whether claude-code may use news.ycombinator.com; once allowed, the agent reads the page as an outline and clicks; refusals for unshared tabs, unallowed sites and password fields; Alt+Shift+P pauses every agent](docs/demo.gif)
+
+tabtether is a Chrome extension plus a small MCP server. It does not launch a separate headless browser with an empty profile, and it does not hand the agent your whole profile either.
 
 ```
 agent ──MCP (stdio)──> tabtether server ──WebSocket 127.0.0.1──> extension ──> your tabs
 ```
 
-## Why another browser MCP
+## What the agent can reach
 
-- **Your session, your tabs.** The agent sees what you see, logged in. It can only touch tabs it opened or tabs you share from the popup. Those tabs sit in a cyan "agent" tab group.
+Most ways of letting an agent into your signed-in browser give it everything: every tab, every site, every cookie. tabtether starts from nothing and you add to it.
+
+- **Only its own tabs.** The agent can touch tabs it opened and tabs you share from the popup, nothing else. They sit in a cyan "agent" tab group, so you can see the fence.
+- **Only sites you allow.** The first time an agent wants to use a site, Chrome asks you: *claude-code wants to use github.com*. Allow it until Chrome closes, always allow it, or don't. No answer in 60 seconds counts as no. The agent's call simply waits for your answer.
+
+  <img src="docs/site-question.png" width="740" alt="The question tabtether shows in its own window: claude-code wants to use mybank.com, with Allow until Chrome closes, Always allow and Don't allow">
+
+- **One shortcut stops everything.** <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> pauses every agent at once from any Chrome window, and the toolbar badge turns orange. Press it again to resume. Change the keys in `chrome://extensions/shortcuts`.
+- **Never your passwords.** The agent cannot type into password fields. Running JavaScript in pages is off unless you allow it, and you can block sites outright.
+- **You see who did what.** Run Codex in one terminal and Claude Code in another: both work in the same Chrome, each with its own current tab, and the popup logs every action with the agent's name.
+- **Page content is untrusted.** Everything the agent reads comes back marked as untrusted, and pressing **Cancel** on Chrome's "is debugging this browser" bar pauses all agents.
+
+## Why it is pleasant to use
+
 - **Cheap, exact page reads.** `browser_snapshot` returns a compact outline of headings, text and interactive elements with refs (`[e12] button "Save"`). A Hacker News front page is about 3k tokens. Screenshots are there when layout matters.
-- **Several agents at once.** Run Codex in one terminal and Claude Code in another: both drive the same Chrome. Each session keeps its own current tab, and the popup shows which agent did what.
 - **Real input.** Clicks and keys go through the DevTools protocol, so the page receives trusted events. That matters for React apps and sites that ignore synthetic clicks.
-- **Safety first:**
-  - The agent cannot type into password fields.
-  - Running JavaScript is off unless you allow it.
-  - You can block sites (subdomains included).
-  - A pause switch refuses every action.
-  - Pressing **Cancel** on Chrome's "is debugging this browser" bar pauses the agent.
-  - Page content goes back to the agent marked as untrusted.
+- **Your session.** The agent sees pages as you do, signed in, so it can work on your GitHub notifications or your team's dashboard without a separate login.
 
 ## Setup
 
@@ -94,17 +102,19 @@ Each agent session starts its own `tabtether` process. The first one listens on 
 
 ## The popup
 
-Click the toolbar icon to see which agents are connected, share or stop sharing the current tab, pause every agent with one switch, block sites, and read the log of recent actions. It follows your system's light or dark mode.
+Click the toolbar icon to see which agents are connected, share or stop sharing the current tab, pause every agent, edit the sites agents may use without asking and the sites they may never use, and read the log of recent actions. It follows your system's light or dark mode.
 
-<img src="docs/popup.png" width="740" alt="The tabtether popup in light mode, connected to codex and claude-code, and in dark mode with the agent paused">
+<img src="docs/popup.png" width="740" alt="The tabtether popup in light mode, connected to codex and claude-code, and in dark mode with every agent paused">
 
 ## Security model
 
 - The server listens on `127.0.0.1` only. It accepts the extension from a `chrome-extension://` origin, and other agent sessions only with no Origin header, which browsers always send. Both must present the pairing token. A web page that opens `ws://127.0.0.1:47821` gets nowhere.
 - The token lives in `~/.tabtether/token`. Delete the file to rotate it.
 - The extension never acts on a tab outside the agent's set. You can see that set in the tab group and in the popup.
+- With **Ask before new sites** on (the default), the extension will not read or act on a page until you have allowed its site. Sharing a tab allows its site until Chrome closes. A click that leads to a new site is fine; the next read of that page asks first.
+- The site question opens in its own window with no button focused, so a stray Enter typed elsewhere cannot answer it.
 - The page script runs in the extension's isolated world, so page scripts cannot see or tamper with it.
-- Prompt injection is still the main risk of letting an agent read the web while you are signed in. Block sensitive sites (mail, banking) in the popup, and keep the agent's tabs to the task.
+- Prompt injection is still the main risk of letting an agent read the web while you are signed in. Site approval limits where an injected instruction can send the agent, but a site you allowed can still contain one. Block sensitive sites (mail, banking) in the popup, and keep the agent's tabs to the task.
 
 ## Limitations
 
@@ -125,7 +135,7 @@ To use a local build in an agent, point the config at `node /path/to/tabtether/d
 
 ## Roadmap
 
-- Ask the user before sensitive actions (submit payment, send message)
+- Ask the user before sensitive actions on an allowed site (submit payment, send message)
 - Same-origin iframe snapshots
 - File uploads and downloads
 - Chrome Web Store and Firefox builds

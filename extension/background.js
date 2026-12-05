@@ -1,7 +1,16 @@
 // tabtether service worker: connects to the local MCP server and carries out its commands
 // in tabs the agent is allowed to use (tabs it opened, or tabs the user shared).
 
-const DEFAULTS = { token: "", port: 47821, allowEvaluate: false, paused: false, blockedSites: [] };
+const DEFAULTS = {
+  token: "",
+  port: 47821,
+  allowEvaluate: false,
+  paused: false,
+  blockedSites: [],
+  askNewSites: true, // agents need the user's OK before they read or act on a site for the first time
+  allowedSites: [], // sites the user chose "Always allow" for
+};
+const ASK_TIMEOUT_MS = 60_000;
 const PROTOCOL_VERSION = 2;
 
 let ws = null;
@@ -41,15 +50,46 @@ function mutate(fn) {
 
 async function setStatus(status, detail = "") {
   await chrome.storage.session.set({ status, statusDetail: detail });
-  const badge = {
-    connected: ["ON", "#1a7f37"],
-    "needs-token": ["!", "#bf8700"],
-    "bad-token": ["!", "#cf222e"],
-    disconnected: ["", "#000000"],
-  }[status] || ["", "#000000"];
+  await updateBadge();
+}
+
+async function updateBadge() {
+  const { status } = await chrome.storage.session.get("status");
+  const { paused } = await chrome.storage.local.get("paused");
+  const badge = paused
+    ? ["II", "#b25000"]
+    : {
+        connected: ["ON", "#1a7f37"],
+        "needs-token": ["!", "#bf8700"],
+        "bad-token": ["!", "#cf222e"],
+      }[status] || ["", "#000000"];
   await chrome.action.setBadgeText({ text: badge[0] });
   await chrome.action.setBadgeBackgroundColor({ color: badge[1] });
+  await chrome.action.setTitle({ title: paused ? "tabtether: agents paused" : "tabtether" });
 }
+
+// ---------- stop everything ----------
+
+// The keyboard shortcut (Alt+Shift+P by default, changeable in chrome://extensions/shortcuts)
+// pauses or resumes every agent without opening the popup.
+async function togglePause() {
+  const { paused } = await chrome.storage.local.get("paused");
+  await chrome.storage.local.set({ paused: !paused });
+  await logActivity({ method: paused ? "resumed" : "paused", detail: "Keyboard shortcut", ok: true });
+  return !paused;
+}
+
+chrome.commands.onCommand.addListener((command) => {
+  if (command === "toggle-pause") togglePause();
+});
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && "paused" in changes) {
+    updateBadge();
+    // Pausing also answers any open site question with "Don't allow".
+    if (changes.paused.newValue) for (const req of siteRequests.values()) req.finish("deny");
+  }
+});
 
 async function connect() {
   if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) return;
@@ -150,18 +190,103 @@ function summarize(method, p) {
 
 // ---------- tabs the agent may use ----------
 
-function hostBlocked(url, blocked) {
+function hostBlocked(url, list) {
   let host;
   try {
     host = new URL(url).hostname;
   } catch {
     return false;
   }
-  return blocked.some((p) => {
+  return list.some((p) => {
     p = p.trim().toLowerCase().replace(/^\*\./, "");
     return p && (host === p || host.endsWith("." + p));
   });
 }
+
+// ---------- asking before new sites ----------
+
+// The site an approval covers: the hostname without "www.". null for pages that need no approval.
+function siteOf(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    return u.hostname.replace(/^www\./, "");
+  } catch {
+    return null;
+  }
+}
+
+async function approveSite(site, always) {
+  if (always) {
+    const { allowedSites = [] } = await chrome.storage.local.get("allowedSites");
+    if (!allowedSites.includes(site)) await chrome.storage.local.set({ allowedSites: [...allowedSites, site] });
+  } else {
+    const { approvedSites = [] } = await chrome.storage.session.get("approvedSites");
+    if (!approvedSites.includes(site)) await chrome.storage.session.set({ approvedSites: [...approvedSites, site] });
+  }
+}
+
+async function siteApproved(url, s) {
+  if (hostBlocked(url, s.allowedSites)) return true;
+  const { approvedSites = [] } = await chrome.storage.session.get("approvedSites");
+  return hostBlocked(url, approvedSites);
+}
+
+const siteRequests = new Map(); // request id -> pending question, one per site at a time
+
+// Waits until the user allows the site, or throws. Several calls for the same site share one question.
+async function ensureSiteAllowed(url, s, client) {
+  if (!s.askNewSites) return;
+  const site = siteOf(url);
+  if (!site || (await siteApproved(url, s))) return;
+  let req = [...siteRequests.values()].find((r) => r.site === site);
+  if (!req) req = await askAboutSite(site, client || "An agent");
+  const decision = await req.promise;
+  if (decision === "deny") throw new Error(`The user did not allow the agent on ${site}.`);
+  if (decision === "timeout") {
+    throw new Error(`tabtether asked the user whether the agent may use ${site} and got no answer within ${ASK_TIMEOUT_MS / 1000}s. Ask the user to allow it, then try again.`);
+  }
+}
+
+async function askAboutSite(site, client) {
+  const id = crypto.randomUUID();
+  let resolve;
+  const req = { id, site, client, windowId: null, promise: new Promise((r) => (resolve = r)) };
+  req.finish = async (decision) => {
+    if (!siteRequests.has(id)) return;
+    siteRequests.delete(id);
+    clearTimeout(req.timer);
+    if (decision === "once" || decision === "always") await approveSite(site, decision === "always");
+    await logActivity({ method: "site", client, detail: `${site}: ${{ once: "allowed once", always: "always allowed", deny: "not allowed", timeout: "no answer" }[decision]}`, ok: decision === "once" || decision === "always" });
+    resolve(decision === "once" || decision === "always" ? "allow" : decision);
+    if (req.windowId != null) chrome.windows.remove(req.windowId).catch(() => {});
+  };
+  siteRequests.set(id, req);
+  req.timer = setTimeout(() => req.finish("timeout"), ASK_TIMEOUT_MS);
+
+  const width = 380;
+  const height = 360;
+  const at = await chrome.windows.getLastFocused().catch(() => null);
+  const url = chrome.runtime.getURL(`prompt.html?${new URLSearchParams({ id, site, client, seconds: String(ASK_TIMEOUT_MS / 1000) })}`);
+  try {
+    const win = await chrome.windows.create({
+      url,
+      type: "popup",
+      width,
+      height,
+      focused: true,
+      ...(at && at.width ? { left: Math.round(at.left + (at.width - width) / 2), top: Math.round(at.top + 90) } : {}),
+    });
+    req.windowId = win.id;
+  } catch {
+    req.finish("deny");
+  }
+  return req;
+}
+
+chrome.windows.onRemoved.addListener((windowId) => {
+  for (const req of siteRequests.values()) if (req.windowId === windowId) req.finish("deny");
+});
 
 async function addAgentTab(tab, owner) {
   await mutate(async (s) => {
@@ -200,7 +325,7 @@ async function removeAgentTab(tabId, ungroup) {
 
 chrome.tabs.onRemoved.addListener((tabId) => removeAgentTab(tabId, false));
 
-async function resolveTab(p, s) {
+async function resolveTab(p, s, { askSite = true } = {}) {
   const sid = p.session?.id;
   const { agentTabs, currentTabs } = await session();
   const tabId = p.tabId ?? currentTabs[sid];
@@ -218,6 +343,7 @@ async function resolveTab(p, s) {
   if (hostBlocked(tab.url || tab.pendingUrl || "", s.blockedSites)) {
     throw new Error(`The user has blocked the agent on ${new URL(tab.url).hostname}.`);
   }
+  if (askSite) await ensureSiteAllowed(tab.url || tab.pendingUrl || "", s, p.session?.client);
   if (sid && currentTabs[sid] !== tabId) await mutate(async (st) => void (st.currentTabs[sid] = tabId));
   return tab;
 }
@@ -402,6 +528,7 @@ const METHODS = {
 
   async "tabs.open"(p, s) {
     checkUrl(p.url, s);
+    await ensureSiteAllowed(p.url, s, p.session?.client);
     const tab = await chrome.tabs.create({ url: "about:blank", active: true });
     await addAgentTab(tab, p.session || { id: "", client: "agent" });
     await navigateAndWait(tab.id, () => chrome.tabs.update(tab.id, { url: p.url }));
@@ -409,16 +536,18 @@ const METHODS = {
   },
 
   async "tabs.close"(p, s) {
-    const tab = await resolveTab(p, s);
+    const tab = await resolveTab(p, s, { askSite: false });
     await removeAgentTab(tab.id, false);
     await chrome.tabs.remove(tab.id);
     return {};
   },
 
   async navigate(p, s) {
-    const tab = await resolveTab(p, s);
+    // Leaving a site needs no approval; reading the next one does (resolveTab asks on the next call).
+    const tab = await resolveTab(p, s, { askSite: false });
     if (p.url) {
       checkUrl(p.url, s);
+      await ensureSiteAllowed(p.url, s, p.session?.client);
       await navigateAndWait(tab.id, () => chrome.tabs.update(tab.id, { url: p.url }));
     } else if (p.action === "back") {
       await navigateAndWait(tab.id, () => chrome.tabs.goBack(tab.id));
@@ -569,10 +698,20 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg.type === "share") {
       const tab = await chrome.tabs.get(msg.tabId);
       await addAgentTab(tab, { id: "", client: "you" });
+      // Sharing a tab is consent for its site, until Chrome closes.
+      const site = siteOf(tab.url || "");
+      if (site) await approveSite(site, false);
     } else if (msg.type === "unshare") {
       await removeAgentTab(msg.tabId, true);
     } else if (msg.type === "reconnect") {
       reconnect();
+    } else if (msg.type === "site-decision") {
+      const req = siteRequests.get(msg.id);
+      if (req && ["once", "always", "deny"].includes(msg.decision)) await req.finish(msg.decision);
+    } else if (msg.type === "site-pending") {
+      // The question window pings while open, which also keeps this service worker awake.
+      sendResponse({ ok: siteRequests.has(msg.id) });
+      return;
     }
     sendResponse({ ok: true });
   })().catch((e) => sendResponse({ ok: false, error: String(e.message || e) }));

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "tabtether",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Let AI agents (Codex, Gemini CLI, Cursor, Claude and other MCP clients) use tabs you allow in your real Chrome.",
   "minimum_chrome_version": "120",
   "permissions": [
@@ -31,5 +31,13 @@
     "32": "icons/icon-32.png",
     "48": "icons/icon-48.png",
     "128": "icons/icon-128.png"
+  },
+  "commands": {
+    "toggle-pause": {
+      "suggested_key": {
+        "default": "Alt+Shift+P"
+      },
+      "description": "Pause or resume every agent"
+    }
   }
 }

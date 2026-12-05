@@ -74,7 +74,9 @@ export function registerTools(server: McpServer, bridge: Bridge): void {
     "browser_open",
     {
       title: "Open tab",
-      description: "Open a URL in a new tab in the user's Chrome. The tab joins the agent's tab group.",
+      description:
+        "Open a URL in a new tab in the user's Chrome. The tab joins the agent's tab group. " +
+        "The first time you use a site, Chrome asks the user to allow it and this call waits for their answer (up to 60 seconds).",
       inputSchema: { url: z.string().describe("Absolute URL, e.g. https://example.com") },
     },
     safe(async ({ url }: { url: string }) => {

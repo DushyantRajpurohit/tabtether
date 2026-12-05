@@ -18,7 +18,8 @@ const ctx = await chromium.launchPersistentContext(profile, {
   args: [`--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
 });
 const sw = ctx.serviceWorkers()[0] ?? (await ctx.waitForEvent("serviceworker"));
-await sw.evaluate((v) => chrome.storage.local.set(v), { token, port });
+// This script checks page reading on real sites, not consent, so it turns the site question off.
+await sw.evaluate((v) => chrome.storage.local.set(v), { token, port, askNewSites: false });
 const client = new Client({ name: "real", version: "0" });
 await client.connect(new StdioClientTransport({
   command: process.execPath, args: [join(root, "dist", "index.js")],

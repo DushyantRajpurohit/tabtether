@@ -23,7 +23,7 @@ const ACTIVITY = [
 const FAKE_TAB_ID = 4242;
 const STATES = {
   connected: {
-    local: { token: "x".repeat(32), paused: false, allowEvaluate: false, blockedSites: ["mail.google.com", "mybank.com"] },
+    local: { token: "x".repeat(32), paused: false, allowEvaluate: false, blockedSites: ["mail.google.com", "mybank.com"], allowedSites: ["github.com", "news.ycombinator.com"] },
     session: { status: "connected", statusDetail: "", agentTabs: [FAKE_TAB_ID], activity: ACTIVITY,
       sessions: [{ id: "a", client: "codex" }, { id: "b", client: "claude-code" }] },
     tab: { id: FAKE_TAB_ID, url: "https://news.ycombinator.com/item?id=1" },
@@ -116,6 +116,7 @@ for (const scheme of ["light", "dark"]) {
         for (const [label, sel] of [["share", "#shareTab"], ["pause-row", "label:has(#paused)"], ["save", "#savePort"]]) {
           const loc = page.locator(sel);
           if (!(await loc.isVisible())) continue;
+          await loc.scrollIntoViewIfNeeded();
           const box = await loc.boundingBox();
           const clip = { x: 0, y: Math.max(0, box.y - 8), width: 360, height: box.height + 16 };
           await page.mouse.move(0, 0);
@@ -130,6 +131,26 @@ for (const scheme of ["light", "dark"]) {
           report.hover.push(label);
         }
       }
+    }
+    await page.close();
+  }
+  // The site question, at the size of its window's content area.
+  {
+    const page = await ctx.newPage();
+    await page.setViewportSize({ width: 364, height: 380 });
+    await page.goto(`chrome-extension://${id}/prompt.html?` + new URLSearchParams({ id: "shot", site: "mybank.com", client: "claude-code", seconds: "60" }));
+    await page.waitForTimeout(200);
+    const fits = await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight);
+    report.promptFits = report.promptFits === false ? false : fits;
+    await page.screenshot({ path: join(out, `${scheme}-prompt.png`) });
+    await page.evaluate(axeSource);
+    report.axe[`${scheme}-prompt`] = await page.evaluate(async () => {
+      const r = await axe.run(document, { resultTypes: ["violations"] });
+      return r.violations.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length, sample: v.nodes[0]?.failureSummary }));
+    });
+    if (scheme === "light") {
+      await page.keyboard.press("Tab");
+      await page.screenshot({ path: join(out, "k-prompt.png") });
     }
     await page.close();
   }

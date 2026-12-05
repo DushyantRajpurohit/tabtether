@@ -11,7 +11,7 @@ const STATUS_TEXT = {
 let activeTab = null;
 
 async function render() {
-  const local = await chrome.storage.local.get(["token", "port", "paused", "allowEvaluate", "blockedSites"]);
+  const local = await chrome.storage.local.get(["token", "port", "paused", "allowEvaluate", "blockedSites", "askNewSites", "allowedSites"]);
   const sess = await chrome.storage.session.get(["status", "statusDetail", "agentTabs", "activity", "sessions"]);
   const status = sess.status || (local.token ? "disconnected" : "needs-token");
   // Pausing is the user's stop button, so once paused that is what the pill shows.
@@ -36,7 +36,10 @@ async function render() {
 
   $("paused").checked = Boolean(local.paused);
   $("allowEvaluate").checked = Boolean(local.allowEvaluate);
-  if (document.activeElement !== $("blockedSites")) $("blockedSites").value = (local.blockedSites || []).join("\n");
+  $("askNewSites").checked = local.askNewSites !== false;
+  for (const key of ["blockedSites", "allowedSites"]) {
+    if (document.activeElement !== $(key)) $(key).value = (local[key] || []).join("\n");
+  }
   if (document.activeElement !== $("port")) $("port").value = local.port || 47821;
 
   const shared = activeTab && (sess.agentTabs || []).includes(activeTab.id);
@@ -100,12 +103,24 @@ $("savePort").addEventListener("click", async () => {
 });
 $("paused").addEventListener("change", (e) => chrome.storage.local.set({ paused: e.target.checked }));
 $("allowEvaluate").addEventListener("change", (e) => chrome.storage.local.set({ allowEvaluate: e.target.checked }));
-$("blockedSites").addEventListener("change", (e) => {
-  const blockedSites = e.target.value
-    .split(/\s+/)
-    .map((s) => s.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, ""))
-    .filter(Boolean);
-  chrome.storage.local.set({ blockedSites });
+$("askNewSites").addEventListener("change", (e) => chrome.storage.local.set({ askNewSites: e.target.checked }));
+for (const key of ["blockedSites", "allowedSites"]) {
+  $(key).addEventListener("change", (e) => {
+    const sites = e.target.value
+      .split(/\s+/)
+      .map((s) => s.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/^www\./, ""))
+      .filter(Boolean);
+    chrome.storage.local.set({ [key]: [...new Set(sites)] });
+  });
+}
+
+// Show the pause shortcut the user actually has (it can be changed in chrome://extensions/shortcuts).
+chrome.commands.getAll().then((cmds) => {
+  const key = cmds.find((c) => c.name === "toggle-pause")?.shortcut;
+  if (key) {
+    $("pauseKey").textContent = key;
+    $("pauseKeyWrap").hidden = false;
+  }
 });
 $("shareTab").addEventListener("click", async () => {
   if (!activeTab) return;
