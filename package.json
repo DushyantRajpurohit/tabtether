@@ -43,5 +43,12 @@
   "engines": {
     "node": ">=20"
   },
-  "author": ""
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DushyantRajpurohit/tabtether.git"
+  },
+  "homepage": "https://github.com/DushyantRajpurohit/tabtether#readme",
+  "bugs": {
+    "url": "https://github.com/DushyantRajpurohit/tabtether/issues"
+  }
 }
