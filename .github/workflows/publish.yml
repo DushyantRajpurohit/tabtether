@@ -46,3 +46,26 @@ jobs:
           [ "$tag" = "$pkg" ] && [ "$tag" = "$ext" ]
       - run: npm ci
       - run: npm publish
+
+  release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the GitHub Release and attach the zip
+    steps:
+      - uses: actions/checkout@v5
+      - name: Zip the extension
+        run: cd extension && zip -r "../tabtether-extension-${GITHUB_REF_NAME#v}.zip" .
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          cat > notes.md <<NOTES
+          **Install:** \`npm i -g tabtether\`, then \`tabtether extension\`. It puts the extension in \`~/.tabtether/extension\` and prints the three clicks to load it in Chrome.
+
+          Prefer not to use npm for the extension? Download \`tabtether-extension-$v.zip\` below, unzip it, and pick that folder in **Load unpacked** at \`chrome://extensions\` (Developer mode on).
+
+          npm: https://www.npmjs.com/package/tabtether/v/$v
+          NOTES
+          gh release create "$GITHUB_REF_NAME" "tabtether-extension-$v.zip" --title "tabtether $v" --notes-file notes.md --verify-tag

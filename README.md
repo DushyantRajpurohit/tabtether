@@ -34,7 +34,16 @@ Most ways of letting an agent into your signed-in browser give it everything: ev
 
 ## Setup
 
-**1. Load the extension.** Until the Chrome Web Store listing is up: clone this repo, open `chrome://extensions`, turn on Developer mode, click **Load unpacked**, and pick the `extension/` folder.
+**1. Load the extension (about 30 seconds).** It isn't on the Chrome Web Store yet, so Chrome loads it from a folder:
+
+```sh
+npm i -g tabtether
+tabtether extension
+```
+
+That puts the extension in `~/.tabtether/extension` and prints the pairing token. Then open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and pick that folder. After an update, run `tabtether extension` again and click the reload arrow on the tabtether card.
+
+No npm? Download `tabtether-extension-<version>.zip` from the [latest release](https://github.com/DushyantRajpurohit/tabtether/releases/latest), unzip it, and load that folder instead. (Tested on Chrome; see Limits below for other Chromium browsers.)
 
 **2. Add the server to your agent.** All of these run the same command.
 
@@ -74,7 +83,7 @@ VS Code (`.vscode/mcp.json`):
 }
 ```
 
-**3. Pair them once.** Run `npx tabtether token`, open the tabtether popup in Chrome, and paste the token. The badge turns green (**ON**) whenever an agent session is running.
+**3. Pair them once.** Paste the token `tabtether extension` printed (or run `tabtether token` again) into the tabtether popup in Chrome. The badge turns green (**ON**) whenever an agent session is running.
 
 Then ask your agent something like *"open my GitHub notifications and summarize what needs a reply"*.
 
