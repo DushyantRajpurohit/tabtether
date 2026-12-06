@@ -11,6 +11,10 @@ const DEFAULTS = {
   allowedSites: [], // sites the user chose "Always allow" for
 };
 const ASK_TIMEOUT_MS = 60_000;
+// An agent that acts in a tab holds it until it hands it off, or until it has done nothing there for this long.
+const LEASE_MS = 60_000;
+// A tab handed to a named agent is kept for that agent this long; after that anyone may take it.
+const RESERVE_MS = 10 * 60_000;
 const PROTOCOL_VERSION = 2;
 
 let ws = null;
@@ -25,12 +29,14 @@ async function settings() {
 }
 
 async function session() {
-  const s = await chrome.storage.session.get(["agentTabs", "currentTabs", "groupIds", "tabOwners"]);
+  const s = await chrome.storage.session.get(["agentTabs", "currentTabs", "groupIds", "tabOwners", "tabLocks", "handoffs"]);
   return {
     agentTabs: s.agentTabs || [],
     currentTabs: s.currentTabs || {}, // agent session id -> the tab it used last
     groupIds: s.groupIds || {},
     tabOwners: s.tabOwners || {}, // tab id -> agent that opened it, or "you" if shared
+    tabLocks: s.tabLocks || {}, // tab id -> { sid, client, until }: the agent acting in it
+    handoffs: s.handoffs || {}, // tab id -> { from, fromSid, toSid, toClient, note, at, until }
   };
 }
 
@@ -118,6 +124,7 @@ async function connect() {
     }
     if (msg.type === "sessions") {
       chrome.storage.session.set({ sessions: Array.isArray(msg.sessions) ? msg.sessions : [] });
+      scheduleLockCleanup();
       return;
     }
     if (msg.type === "welcome") {
@@ -181,6 +188,7 @@ async function logActivity(entry) {
 function summarize(method, p) {
   if (p.url) return p.url;
   if (p.action) return p.action;
+  if (p.to || p.note) return [p.to && `to ${p.to}`, p.note && JSON.stringify(p.note.slice(0, 40))].filter(Boolean).join(" ");
   if (p.ref) return p.ref + (p.text !== undefined ? ` ← ${JSON.stringify(p.text.slice(0, 40))}` : "");
   if (p.text !== undefined) return JSON.stringify(p.text.slice(0, 40));
   if (p.key) return p.key;
@@ -291,7 +299,10 @@ chrome.windows.onRemoved.addListener((windowId) => {
 async function addAgentTab(tab, owner) {
   await mutate(async (s) => {
     if (!s.agentTabs.includes(tab.id)) s.agentTabs.push(tab.id);
-    if (owner.id) s.currentTabs[owner.id] = tab.id;
+    if (owner.id) {
+      s.currentTabs[owner.id] = tab.id;
+      s.tabLocks[tab.id] = { sid: owner.id, client: owner.client, until: Date.now() + LEASE_MS };
+    }
     s.tabOwners[tab.id] = owner.client;
     // One "agent" group per window, so the user can see at a glance which tabs agents control.
     let groupId = s.groupIds[tab.windowId];
@@ -315,6 +326,8 @@ async function removeAgentTab(tabId, ungroup) {
     s.agentTabs = s.agentTabs.filter((id) => id !== tabId);
     for (const [sid, id] of Object.entries(s.currentTabs)) if (id === tabId) delete s.currentTabs[sid];
     delete s.tabOwners[tabId];
+    delete s.tabLocks[tabId];
+    delete s.handoffs[tabId];
   });
   if (attached.has(tabId)) {
     attached.delete(tabId);
@@ -325,11 +338,69 @@ async function removeAgentTab(tabId, ungroup) {
 
 chrome.tabs.onRemoved.addListener((tabId) => removeAgentTab(tabId, false));
 
-async function resolveTab(p, s, { askSite = true } = {}) {
+// ---------- one agent acts in a tab at a time ----------
+
+function busyError(tabId, lock, now) {
+  const secs = Math.max(1, Math.ceil((lock.until - now) / 1000));
+  return new Error(
+    `Tab ${tabId} is in use by ${lock.client} (session ${lock.sid}). You can still read it, but not act in it ` +
+      `until ${lock.client} hands it off with browser_handoff, or after ${secs}s without activity from them. ` +
+      `Wait and try again, or open your own tab.`,
+  );
+}
+
+const isTarget = (h, who) => who && h.toSid === who.id;
+
+// Takes the tab for the agent about to act in it. Returns the handoff note, if another agent left one.
+async function claimTab(tabId, who) {
+  if (!who?.id) return undefined;
+  let note;
+  await mutate(async (s) => {
+    const now = Date.now();
+    const lock = s.tabLocks[tabId];
+    if (lock && lock.sid !== who.id && lock.until > now) throw busyError(tabId, lock, now);
+    const h = s.handoffs[tabId];
+    if (h) {
+      if (h.toSid && h.until > now && !isTarget(h, who)) {
+        throw new Error(`Tab ${tabId} was handed to ${h.toClient} (session ${h.toSid}) by ${h.from}. Only they can act in it for now; you can still read it.`);
+      }
+      if (h.fromSid !== who.id) note = `${h.from} handed this tab to you${h.note ? `: "${h.note}"` : "."}`;
+      delete s.handoffs[tabId];
+    }
+    s.tabLocks[tabId] = { sid: who.id, client: who.client, until: now + LEASE_MS };
+  });
+  return note;
+}
+
+// Locks and reservations of agents that have exited are dropped. Wait a few seconds first:
+// when the hub changes, agents reconnect one by one and the list is briefly incomplete.
+let lockCleanupTimer = null;
+function scheduleLockCleanup() {
+  clearTimeout(lockCleanupTimer);
+  lockCleanupTimer = setTimeout(async () => {
+    const { sessions = [], status } = await chrome.storage.session.get(["sessions", "status"]);
+    if (status !== "connected") return;
+    const live = new Set(sessions.map((x) => x.id));
+    await mutate(async (s) => {
+      for (const [id, lock] of Object.entries(s.tabLocks)) if (!live.has(lock.sid)) delete s.tabLocks[id];
+      for (const h of Object.values(s.handoffs)) {
+        if (h.toSid && !live.has(h.toSid)) h.toSid = h.toClient = null;
+      }
+    });
+  }, 5_000);
+}
+
+async function resolveTab(p, s, { askSite = true, act = false } = {}) {
   const sid = p.session?.id;
   const { agentTabs, currentTabs } = await session();
   const tabId = p.tabId ?? currentTabs[sid];
-  if (tabId == null) throw new Error("No agent tab yet. Use browser_open first.");
+  if (tabId == null) {
+    throw new Error(
+      agentTabs.length
+        ? "You have no current tab (it was closed or handed off). Pass a tabId from browser_tabs, or use browser_open."
+        : "No agent tab yet. Use browser_open first.",
+    );
+  }
   if (!agentTabs.includes(tabId)) {
     throw new Error(`Tab ${tabId} is not shared with the agent. Use browser_open, or ask the user to share it from the tabtether popup.`);
   }
@@ -344,7 +415,16 @@ async function resolveTab(p, s, { askSite = true } = {}) {
     throw new Error(`The user has blocked the agent on ${new URL(tab.url).hostname}.`);
   }
   if (askSite) await ensureSiteAllowed(tab.url || tab.pendingUrl || "", s, p.session?.client);
-  if (sid && currentTabs[sid] !== tabId) await mutate(async (st) => void (st.currentTabs[sid] = tabId));
+  if (act) {
+    const note = await claimTab(tabId, p.session);
+    if (note) p.__note = note;
+  }
+  await mutate(async (st) => {
+    if (sid) st.currentTabs[sid] = tabId;
+    // Reading keeps the agent's hold on a tab it is using.
+    const lock = st.tabLocks[tabId];
+    if (lock && lock.sid === sid && lock.until > Date.now()) lock.until = Date.now() + LEASE_MS;
+  });
   return tab;
 }
 
@@ -390,6 +470,17 @@ function navigateAndWait(tabId, start, timeoutMs = 30_000) {
       .then(start)
       .catch((e) => finish(e));
   });
+}
+
+// Polls until check() is true or the time is up. Never throws: callers report the page as it is.
+async function waitUntil(check, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    // A check that throws (say, the tab was closed) ends the wait.
+    if (await check().catch(() => true)) return true;
+    await sleep(100);
+  }
+  return false;
 }
 
 // After a click or key press: give the page a moment, and if that started a load, wait for it.
@@ -516,14 +607,72 @@ async function guardPassword(tabId) {
 
 const METHODS = {
   async "tabs.list"(p) {
-    const { agentTabs, currentTabs, tabOwners } = await session();
-    const currentTab = currentTabs[p.session?.id];
+    const { agentTabs, currentTabs, tabOwners, tabLocks, handoffs } = await session();
+    const sid = p.session?.id;
+    const currentTab = currentTabs[sid];
+    const now = Date.now();
     const out = [];
     for (const id of agentTabs) {
       const t = await chrome.tabs.get(id).catch(() => null);
-      if (t) out.push({ tabId: id, title: t.title || "", url: t.url || t.pendingUrl || "", current: id === currentTab, owner: tabOwners[id] || "" });
+      if (!t) continue;
+      const lock = tabLocks[id] && tabLocks[id].until > now ? tabLocks[id] : null;
+      const h = handoffs[id];
+      out.push({
+        tabId: id,
+        title: t.title || "",
+        url: t.url || t.pendingUrl || "",
+        current: id === currentTab,
+        owner: tabOwners[id] || "",
+        heldBy: lock ? { client: lock.client, sid: lock.sid, mine: lock.sid === sid, secondsLeft: Math.ceil((lock.until - now) / 1000) } : null,
+        handoff: h
+          ? { from: h.from, note: h.note || "", to: h.toSid && h.until > now ? h.toClient : null, toYou: Boolean(h.toSid && h.until > now && h.toSid === sid) }
+          : null,
+      });
     }
     return out;
+  },
+
+  async "sessions.list"(p) {
+    const { sessions = [] } = await chrome.storage.session.get("sessions");
+    return { you: p.session || null, sessions };
+  },
+
+  async "tabs.handoff"(p, s) {
+    const tab = await resolveTab(p, s, { askSite: false });
+    const who = p.session || { id: "", client: "agent" };
+    let target = null;
+    if (p.to) {
+      const { sessions = [] } = await chrome.storage.session.get("sessions");
+      const want = String(p.to).trim().toLowerCase();
+      const byId = sessions.filter((x) => x.id.toLowerCase() === want);
+      const matches = byId.length ? byId : sessions.filter((x) => x.client.toLowerCase() === want);
+      const others = matches.filter((x) => x.id !== who.id);
+      const list = sessions.map((x) => `${x.client} (${x.id})`).join(", ") || "none";
+      if (others.length === 0) {
+        throw new Error(matches.length ? "You cannot hand a tab to yourself." : `No connected agent called "${p.to}". Connected agents: ${list}.`);
+      }
+      if (others.length > 1) {
+        throw new Error(`Several agents are called "${p.to}". Give a session id instead: ${others.map((x) => x.id).join(", ")}.`);
+      }
+      target = others[0];
+    }
+    await mutate(async (st) => {
+      const now = Date.now();
+      const lock = st.tabLocks[tab.id];
+      if (lock && lock.sid !== who.id && lock.until > now) throw busyError(tab.id, lock, now);
+      delete st.tabLocks[tab.id];
+      if (st.currentTabs[who.id] === tab.id) delete st.currentTabs[who.id];
+      st.handoffs[tab.id] = {
+        from: who.client,
+        fromSid: who.id,
+        toSid: target ? target.id : null,
+        toClient: target ? target.client : null,
+        note: p.note ? String(p.note).slice(0, 1000) : "",
+        at: now,
+        until: now + RESERVE_MS,
+      };
+    });
+    return { ...(await pageInfo(tab.id)), to: target ? `${target.client} (${target.id})` : null };
   },
 
   async "tabs.open"(p, s) {
@@ -531,12 +680,20 @@ const METHODS = {
     await ensureSiteAllowed(p.url, s, p.session?.client);
     const tab = await chrome.tabs.create({ url: "about:blank", active: true });
     await addAgentTab(tab, p.session || { id: "", client: "agent" });
+    // Let the blank page finish first: its own "loading"/"complete" events would otherwise
+    // be taken for the real page's, and the call would return while the tab is still blank.
+    await waitUntil(async () => (await chrome.tabs.get(tab.id)).status === "complete", 2_000);
     await navigateAndWait(tab.id, () => chrome.tabs.update(tab.id, { url: p.url }));
+    // Slow servers can take longer than navigateAndWait's 3 s to start loading.
+    await waitUntil(async () => {
+      const t = await chrome.tabs.get(tab.id);
+      return t.url !== "about:blank" && t.status === "complete";
+    }, 30_000);
     return pageInfo(tab.id);
   },
 
   async "tabs.close"(p, s) {
-    const tab = await resolveTab(p, s, { askSite: false });
+    const tab = await resolveTab(p, s, { askSite: false, act: true });
     await removeAgentTab(tab.id, false);
     await chrome.tabs.remove(tab.id);
     return {};
@@ -544,7 +701,7 @@ const METHODS = {
 
   async navigate(p, s) {
     // Leaving a site needs no approval; reading the next one does (resolveTab asks on the next call).
-    const tab = await resolveTab(p, s, { askSite: false });
+    const tab = await resolveTab(p, s, { askSite: false, act: true });
     if (p.url) {
       checkUrl(p.url, s);
       await ensureSiteAllowed(p.url, s, p.session?.client);
@@ -571,7 +728,7 @@ const METHODS = {
   },
 
   async click(p, s) {
-    const tab = await resolveTab(p, s);
+    const tab = await resolveTab(p, s, { act: true });
     const loc = await page(tab.id, "locate", [p.ref]);
     const button = p.button || "left";
     const clicks = p.double ? 2 : 1;
@@ -590,7 +747,7 @@ const METHODS = {
   },
 
   async type(p, s) {
-    const tab = await resolveTab(p, s);
+    const tab = await resolveTab(p, s, { act: true });
     const { hadValue } = await page(tab.id, "focusForTyping", [p.ref ?? null, p.clear !== false]);
     await guardPassword(tab.id);
     if (p.text) await cdp(tab.id, "Input.insertText", { text: p.text });
@@ -603,7 +760,7 @@ const METHODS = {
   },
 
   async pressKey(p, s) {
-    const tab = await resolveTab(p, s);
+    const tab = await resolveTab(p, s, { act: true });
     if ([...p.key].length === 1 || /^Shift\+.$/i.test(p.key)) await guardPassword(tab.id);
     await pressKey(tab.id, p.key);
     await settle(tab.id);
@@ -611,7 +768,7 @@ const METHODS = {
   },
 
   async scroll(p, s) {
-    const tab = await resolveTab(p, s);
+    const tab = await resolveTab(p, s, { act: true });
     const position = await page(tab.id, "scroll", [p.ref ?? null, p.direction || "down", p.amount ?? 0.8]);
     await sleep(150);
     return { ...(await pageInfo(tab.id)), position };
@@ -658,7 +815,7 @@ const METHODS = {
     if (!s.allowEvaluate) {
       throw new Error("Running JavaScript is turned off. The user can allow it in the tabtether popup.");
     }
-    const tab = await resolveTab(p, s);
+    const tab = await resolveTab(p, s, { act: true });
     const r = await cdp(tab.id, "Runtime.evaluate", {
       expression: p.expression,
       returnByValue: true,
@@ -681,7 +838,12 @@ async function handle(sock, { id, method, params = {} }) {
     if (s.paused) throw new Error("The user has paused the agent in the tabtether extension.");
     const fn = METHODS[method];
     if (!fn) throw new Error(`Unknown method ${method}. Update the extension or the server.`);
-    reply = { id, result: await fn(params, s) };
+    const result = await fn(params, s);
+    // A note left by the agent that handed this tab over rides along with the first action.
+    if (params.__note && result && typeof result === "object") {
+      result.note = [result.note, params.__note].filter(Boolean).join("\n");
+    }
+    reply = { id, result };
     logActivity({ method, client: params.session?.client, detail: summarize(method, params), ok: true });
   } catch (e) {
     const error = String((e && e.message) || e);

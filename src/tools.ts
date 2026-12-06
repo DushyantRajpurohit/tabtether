@@ -10,7 +10,7 @@ const tabId = z
   .number()
   .int()
   .optional()
-  .describe("Tab to act on. Defaults to the agent tab used most recently.");
+  .describe("Tab to act on. Defaults to the agent tab used most recently. Tabs held by another agent can be read, not acted in.");
 const ref = z.string().describe('Element ref from browser_snapshot, e.g. "e12".');
 
 function text(t: string): CallToolResult {
@@ -40,6 +40,16 @@ interface PageResult {
   note?: string;
 }
 
+interface TabInfo {
+  tabId: number;
+  title: string;
+  url: string;
+  current: boolean;
+  owner: string;
+  heldBy?: { client: string; sid: string; mine: boolean; secondsLeft: number } | null;
+  handoff?: { from: string; note: string; to: string | null; toYou: boolean } | null;
+}
+
 function describePage(r: PageResult, prefix: string): string {
   const lines = [`${prefix}`, `Tab ${r.tabId}: ${r.title || "(untitled)"} — ${r.url}`];
   if (r.note) lines.push(r.note);
@@ -52,21 +62,60 @@ export function registerTools(server: McpServer, bridge: Bridge): void {
     {
       title: "List agent tabs",
       description:
-        "List the tabs agents may control: tabs opened by this or another agent session, and tabs the user shared.",
+        "List the tabs agents may control (opened by this or another agent session, or shared by the user), " +
+        "which agent is acting in each, and tabs handed to you. Also lists the connected agents.",
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
     safe(async () => {
-      const tabs = await bridge.call<
-        Array<{ tabId: number; title: string; url: string; current: boolean; owner: string }>
-      >("tabs.list");
-      if (tabs.length === 0) return text("No agent tabs yet. Use browser_open to open one.");
-      const lines = tabs.map(
-        (t) =>
+      const tabs = await bridge.call<TabInfo[]>("tabs.list");
+      // Older extensions do not know sessions.list; the tab list still works without it.
+      const who = await bridge
+        .call<{ you: { id: string; client: string } | null; sessions: Array<{ id: string; client: string }> }>("sessions.list")
+        .catch(() => null);
+      const lines: string[] = [];
+      if (who?.you) {
+        lines.push(`You are ${who.you.client} (session ${who.you.id}).`);
+        const others = who.sessions.filter((x) => x.id !== who.you?.id);
+        if (others.length) lines.push(`Other agents: ${others.map((x) => `${x.client} (${x.id})`).join(", ")}.`);
+      }
+      if (tabs.length === 0) {
+        lines.push("No agent tabs yet. Use browser_open to open one.");
+        return text(lines.join("\n"));
+      }
+      lines.push("* = your current tab. Only the agent holding a tab may act in it; anyone may read it.");
+      for (const t of tabs) {
+        let line =
           `${t.current ? "*" : " "} ${t.tabId}  ${t.title} — ${t.url}` +
-          (t.owner === "you" ? "  (shared by the user)" : t.owner ? `  (opened by ${t.owner})` : ""),
-      );
-      return text(`* = your current tab. Other agent sessions may be using the others.\n${lines.join("\n")}`);
+          (t.owner === "you" ? "  (shared by the user)" : t.owner ? `  (opened by ${t.owner})` : "");
+        if (t.heldBy) line += t.heldBy.mine ? "  [held by you]" : `  [in use by ${t.heldBy.client} (${t.heldBy.sid}), ${t.heldBy.secondsLeft}s left]`;
+        lines.push(line);
+        if (t.handoff) {
+          const to = t.handoff.toYou ? "you" : t.handoff.to ?? "any agent";
+          lines.push(`      handed to ${to} by ${t.handoff.from}${t.handoff.note ? `: "${t.handoff.note}"` : ""}`);
+        }
+      }
+      return text(lines.join("\n"));
+    }),
+  );
+
+  server.registerTool(
+    "browser_handoff",
+    {
+      title: "Hand off tab",
+      description:
+        "Let go of an agent tab so another agent can act in it, keeping the page as it is (logins, form contents, scroll). " +
+        "Name an agent in `to` to keep the tab for that agent only (see browser_tabs for names and session ids); " +
+        "leave it out to let any agent take it. The note is shown to the agent that acts in the tab next.",
+      inputSchema: {
+        tabId,
+        to: z.string().optional().describe("Agent name or session id from browser_tabs. Omit to release the tab to anyone."),
+        note: z.string().max(1000).optional().describe('What the next agent should know, e.g. "Cart is filled; check out."'),
+      },
+    },
+    safe(async (args: { tabId?: number; to?: string; note?: string }) => {
+      const r = await bridge.call<PageResult & { to: string | null }>("tabs.handoff", args);
+      return text(describePage(r, r.to ? `Handed to ${r.to}.` : "Released. Any agent may take it now."));
     }),
   );
 

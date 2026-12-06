@@ -20,6 +20,7 @@ const fixture = readFileSync(join(root, "test", "fixture.html"));
 const site = createServer((req, res) => {
   res.setHeader("content-type", "text/html");
   if (req.url === "/page2.html") res.end("<!doctype html><title>Page two</title><h1>Second page</h1>");
+  else if (req.url === "/slow.html") setTimeout(() => res.end("<!doctype html><title>Slow page</title><h1>Slow</h1>"), 4000);
   else res.end(fixture);
 });
 await new Promise((r) => site.listen(0, "127.0.0.1", r));
@@ -71,6 +72,7 @@ async function connectAgent(clientName) {
 const agentA = await connectAgent("e2e");
 const { client, ok, fails } = agentA;
 const extraAgents = [];
+let aTab;
 
 function refOf(snapshot, pattern) {
   const line = snapshot.split("\n").find((l) => pattern.test(l));
@@ -102,7 +104,7 @@ async function step(name, fn) {
 try {
   await step("lists tools", async () => {
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 13);
+    assert.equal(tools.length, 14);
   });
 
   await step("asks before a new site; Don't allow refuses", async () => {
@@ -269,6 +271,12 @@ try {
     assert.match(r.text, /No agent tabs/);
   });
 
+  await step("open waits for a page that is slow to respond", async () => {
+    const r = await ok("browser_open", { url: `${base}/slow.html` });
+    assert.match(r.text, /Slow page — http:\/\/127\.0\.0\.1:\d+\/slow\.html/);
+    await ok("browser_close", {});
+  });
+
   await step("a second agent session joins the same browser", async () => {
     await ok("browser_open", { url: `${base}/` });
     const b = await connectAgent("agent-b");
@@ -290,16 +298,64 @@ try {
     assert.ok(activity.some((a) => a.client === "agent-b" && a.method === "tabs.open"));
   });
 
+  await step("only the agent holding a tab may act in it; others may read", async () => {
+    const b = extraAgents[0];
+    const tabs = (await ok("browser_tabs")).text;
+    aTab = Number(tabs.match(/^\* (\d+) +Fixture/m)[1]);
+    assert.match(tabs, /You are e2e \(session [0-9a-f]+\)\./);
+    assert.match(tabs, /Other agents: agent-b \([0-9a-f]+\)/);
+    assert.match(tabs, /Fixture .*\[held by you\]/);
+    assert.match(tabs, /Page two .*\[in use by agent-b \([0-9a-f]+\), \d+s left\]/);
+    await b.fails("browser_scroll", { tabId: aTab }, /in use by e2e .*browser_handoff/s);
+    await b.fails("browser_handoff", { tabId: aTab }, /in use by e2e/);
+    assert.match((await b.ok("browser_get_text", { tabId: aTab })).text, /Fixture form/);
+  });
+
+  await step("handoff keeps the tab for the named agent and passes the note", async () => {
+    const b = extraAgents[0];
+    await fails("browser_handoff", { tabId: aTab, to: "nobody" }, /No connected agent called "nobody"\. Connected agents: .*agent-b/);
+    await fails("browser_handoff", { tabId: aTab, to: "e2e" }, /cannot hand a tab to yourself/);
+    const r = await ok("browser_handoff", { tabId: aTab, to: "agent-b", note: "Form is filled; submit it" });
+    assert.match(r.text, /Handed to agent-b/);
+    assert.match((await b.ok("browser_tabs")).text, /handed to you by e2e: "Form is filled; submit it"/);
+    await fails("browser_scroll", { tabId: aTab }, /handed to agent-b .*by e2e/);
+    const first = await b.ok("browser_scroll", { tabId: aTab });
+    assert.match(first.text, /e2e handed this tab to you: "Form is filled; submit it"/);
+    const second = await b.ok("browser_scroll", { tabId: aTab, direction: "up" });
+    assert.doesNotMatch(second.text, /handed this tab/);
+    await fails("browser_scroll", { tabId: aTab }, /in use by agent-b/);
+  });
+
+  await step("releasing a tab lets any agent take it", async () => {
+    const b = extraAgents[0];
+    await b.ok("browser_handoff", { tabId: aTab });
+    assert.match((await ok("browser_tabs")).text, /handed to any agent by agent-b/);
+    const r = await ok("browser_scroll", { tabId: aTab });
+    assert.match(r.text, /agent-b handed this tab to you\./);
+    const { tabLocks } = await sw.evaluate(() => chrome.storage.session.get("tabLocks"));
+    assert.equal(tabLocks[aTab].client, "e2e");
+  });
+
   await step("when the first session exits, the next one takes over", async () => {
     const b = extraAgents[0];
+    await b.fails("browser_snapshot", {}, /no current tab \(it was closed or handed off\)/);
+    const bTab = Number((await b.ok("browser_tabs")).text.match(/^ +(\d+) +Page two/m)[1]);
     await client.close(); // agent A's server was the hub
-    const r = await b.ok("browser_snapshot", { mode: "interactive" });
+    const r = await b.ok("browser_snapshot", { tabId: bTab, mode: "interactive" });
     assert.match(r.text, /Page two/);
     const c = await connectAgent("agent-c"); // joins b, the new hub
     extraAgents.push(c);
     await c.ok("browser_open", { url: `${base}/` });
     const { sessions } = await sw.evaluate(() => chrome.storage.session.get("sessions"));
-    assert.deepEqual(sessions.map((x) => x.client).sort(), ["agent-b", "agent-c"]);
+    assert.deepEqual(sessions.map((x) => x.client).sort(), ["agent-b", "agent-c"]);    // Agent A held its tab when it exited; that hold is dropped after a short grace period.
+    let held = true;
+    for (let i = 0; i < 40 && held; i++) {
+      await new Promise((r) => setTimeout(r, 250));
+      const { tabLocks } = await sw.evaluate(() => chrome.storage.session.get("tabLocks"));
+      held = Boolean(tabLocks[aTab]);
+    }
+    assert.equal(held, false);
+    await c.ok("browser_scroll", { tabId: aTab });
   });
 
   await step("a wrong token is rejected", async () => {

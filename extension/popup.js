@@ -10,9 +10,15 @@ const STATUS_TEXT = {
 
 let activeTab = null;
 
+// The agent acting in a tab right now, if any.
+function heldBy(locks, tabId) {
+  const lock = locks && locks[tabId];
+  return lock && lock.until > Date.now() ? lock.client : "";
+}
+
 async function render() {
   const local = await chrome.storage.local.get(["token", "port", "paused", "allowEvaluate", "blockedSites", "askNewSites", "allowedSites"]);
-  const sess = await chrome.storage.session.get(["status", "statusDetail", "agentTabs", "activity", "sessions"]);
+  const sess = await chrome.storage.session.get(["status", "statusDetail", "agentTabs", "activity", "sessions", "tabLocks"]);
   const status = sess.status || (local.token ? "disconnected" : "needs-token");
   // Pausing is the user's stop button, so once paused that is what the pill shows.
   const shown = local.paused && (status === "connected" || status === "disconnected") ? "paused" : status;
@@ -54,7 +60,9 @@ async function render() {
   $("tabState").textContent = !scriptable
     ? "Agents can't use browser pages."
     : shared
-      ? "The agent can use this tab."
+      ? heldBy(sess.tabLocks, activeTab.id)
+        ? `${heldBy(sess.tabLocks, activeTab.id)} is using this tab.`
+        : "The agent can use this tab."
       : "The agent cannot see this tab.";
   $("shareTab").textContent = shared ? "Stop sharing" : "Share with agent";
   $("shareTab").disabled = !scriptable;

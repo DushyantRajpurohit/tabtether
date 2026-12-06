@@ -83,7 +83,7 @@ Then ask your agent something like *"open my GitHub notifications and summarize 
 | Tool | What it does |
 |---|---|
 | `browser_open` | Open a URL in a new agent tab |
-| `browser_tabs` | List the tabs the agent may use |
+| `browser_tabs` | List the tabs the agent may use, who is acting in each, and the connected agents |
 | `browser_navigate` | Load a URL, or go back, forward or reload |
 | `browser_snapshot` | Page outline with element refs (`interactive` or `full` mode) |
 | `browser_click` | Click an element by ref (left, right, middle, double) |
@@ -95,10 +95,25 @@ Then ask your agent something like *"open my GitHub notifications and summarize 
 | `browser_wait_for` | Wait for text to appear or disappear, or for a few seconds |
 | `browser_evaluate` | Run JavaScript in the page (off until you allow it in the popup) |
 | `browser_close` | Close an agent tab |
+| `browser_handoff` | Let go of a tab so another agent can carry on, optionally to a named agent with a note |
 
 ## How several sessions share one browser
 
 Each agent session starts its own `tabtether` process. The first one listens on `127.0.0.1:47821`, and the extension connects to it. Later sessions find the port taken and join that first process, which relays their commands. If the first session ends, a remaining one takes over the port within a second or two, and the extension reconnects to it.
+
+### Handing a tab from one agent to another
+
+Any agent can read any agent tab, but only one acts in it at a time. The agent that opens a tab, or clicks, types, scrolls or navigates in one, holds it. Another agent that tries to act there gets a clear refusal naming who has it.
+
+When an agent is done, it calls `browser_handoff`. The page stays exactly as it was, with your logins, form contents and scroll position:
+
+```
+browser_handoff { "to": "codex", "note": "Cart is filled. Check out with the saved card." }
+```
+
+With `to`, the tab is kept for that agent for up to 10 minutes. Use a name, or a session id when two agents share a name; `browser_tabs` lists both. Without `to`, any agent may take it. The note arrives with the next agent's first action in the tab.
+
+A hold also ends after 60 seconds without activity, or a few seconds after its agent exits, so a crashed agent never locks a tab for good. The popup shows which agent is using the tab you are on.
 
 ## The popup
 
