@@ -1,0 +1,48 @@
+# Publishes to npm when a version tag (v1.2.3) is pushed. Uses npm trusted publishing:
+# GitHub proves to npm which repo and workflow is publishing, so no npm token or 2FA prompt is needed.
+# One-time setup on npmjs.com: package tabtether → Settings → Trusted Publisher → GitHub Actions,
+# repository DushyantRajpurohit/tabtether, workflow file publish.yml.
+name: publish
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright-core install --with-deps chromium
+      - run: npm test
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # lets npm verify this run came from this repo and workflow
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm 11.5.1 or later.
+      - run: npm install -g npm@latest
+      - name: Tag must match package.json and the extension manifest
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          pkg=$(node -p "require('./package.json').version")
+          ext=$(node -p "require('./extension/manifest.json').version")
+          echo "tag=$tag package.json=$pkg manifest.json=$ext"
+          [ "$tag" = "$pkg" ] && [ "$tag" = "$ext" ]
+      - run: npm ci
+      - run: npm publish

@@ -146,6 +146,8 @@ npm test                               # builds, then drives a real Chromium wit
 node test/real-sites.mjs https://news.ycombinator.com/   # snapshot sizes on real sites
 ```
 
+To release, bump the version in `package.json` and `extension/manifest.json`, commit, then push a tag such as `git tag v0.3.0 && git push origin v0.3.0`. The `publish` workflow runs the tests and publishes to npm through trusted publishing, so no npm token is stored anywhere.
+
 To use a local build in an agent, point the config at `node /path/to/tabtether/dist/index.js` in place of `npx -y tabtether`.
 
 ## Roadmap
