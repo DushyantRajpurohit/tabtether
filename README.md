@@ -6,6 +6,8 @@ tabtether lets any MCP agent (Codex CLI, Gemini CLI, Cursor, VS Code, Claude Cod
 
 ![tabtether demo: Chrome asks whether claude-code may use news.ycombinator.com; once allowed, the agent reads the page as an outline and clicks; refusals for unshared tabs, unallowed sites and password fields; Alt+Shift+P pauses every agent](docs/demo.gif)
 
+[![tabtether MCP server](https://glama.ai/mcp/servers/DushyantRajpurohit/tabtether/badges/score.svg)](https://glama.ai/mcp/servers/DushyantRajpurohit/tabtether)
+
 tabtether is a Chrome extension plus a small MCP server. It does not launch a separate headless browser with an empty profile, and it does not hand the agent your whole profile either.
 
 ```
