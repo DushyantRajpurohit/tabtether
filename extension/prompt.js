@@ -2,13 +2,37 @@
 // Enter typed into another window can never answer it. Escape means "Don't allow".
 const q = new URLSearchParams(location.search);
 const id = q.get("id");
+const kind = q.get("kind") || "site";
 const site = q.get("site") || "this site";
 const agent = q.get("client") || "An agent";
+const what = q.get("what") || "";
+const detail = q.get("detail") || "";
 let seconds = Number(q.get("seconds")) || 60;
 
-document.getElementById("agent").textContent = agent;
-document.getElementById("site").textContent = site;
-document.title = `${agent} wants to use ${site}`;
+const $ = (x) => document.getElementById(x);
+$("agent").textContent = agent;
+$("site").textContent = site;
+if (kind === "site") {
+  document.title = `${agent} wants to use ${site}`;
+} else {
+  // A single action on a site the agent may already use: allow it this once, or not at all.
+  $("verb").textContent = `wants to ${what} on`;
+  document.title = `${agent} wants to ${what} on ${site}`;
+  $("always").remove();
+  document.querySelector('[data-decision="once"]').textContent = kind === "upload" ? "Upload" : "Allow this once";
+  if (kind === "upload") {
+    $("explain").textContent = "The site gets a copy of these files. That cannot be undone.";
+    const list = $("files");
+    for (const line of detail.split("\n").filter(Boolean)) {
+      const li = document.createElement("li");
+      li.textContent = line;
+      list.append(li);
+    }
+    list.hidden = false;
+  } else {
+    $("explain").textContent = `${detail} tabtether asks before actions like this, even on sites you allowed.`;
+  }
+}
 
 let answered = false;
 async function answer(decision) {

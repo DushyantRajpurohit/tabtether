@@ -28,3 +28,4 @@ body.prompt {
 .btn.plain { color: var(--ink); background: var(--fill); }
 .btn.plain:hover { background: var(--fill-strong); }
 .prompt .foot { margin: 12px 0 0; text-align: center; font-variant-numeric: tabular-nums; }
+.files { margin: -6px 0 16px; padding: 8px 12px; list-style: none; text-align: left; font-size: 12px; line-height: 1.5; border-radius: 8px; background: var(--fill); overflow-wrap: anywhere; max-height: 96px; overflow: auto; }

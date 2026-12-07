@@ -31,6 +31,15 @@
     <div class="hidden"><button>Invisible button</button></div>
     <my-widget></my-widget>
     <div contenteditable="true" aria-label="Editor"></div>
+    <iframe title="Inner frame" srcdoc="<label for=fi>Frame field</label> <input id=fi><button id=fb>Frame button</button>
+      <script>document.getElementById('fb').addEventListener('click', (e) => { parent.document.getElementById('out').textContent = (e.isTrusted ? 'Frame clicked: ' : 'UNTRUSTED frame: ') + document.getElementById('fi').value; });</script>"></iframe>
+    <button id="pay" type="button">Pay ₹499</button>
+    <form id="payf" onsubmit="event.preventDefault(); document.getElementById('out').textContent = 'Card form sent';">
+      <input aria-label="Card number" autocomplete="cc-number"> <button>Continue</button>
+    </form>
+    <label for="attach">Attach file</label> <input id="attach" type="file" multiple>
+    <span id="picker"><input id="hidden-file" type="file" hidden><button id="photo" type="button">Upload photo</button></span>
+    <a href="/report.txt">Download report</a>
     <div class="tall"></div>
     <p id="bottom">Bottom of page</p>
   </main>
@@ -39,6 +48,13 @@
     document.getElementById('save').addEventListener('click', (e) => {
       document.getElementById('out').textContent = (e.isTrusted ? 'Saved: ' : 'UNTRUSTED: ') + document.getElementById('name').value;
     });
+    document.getElementById('pay').addEventListener('click', () => { document.getElementById('out').textContent = 'Paid'; });
+    for (const id of ['attach', 'hidden-file']) {
+      document.getElementById(id).addEventListener('change', (e) => {
+        document.getElementById('out').textContent = 'Files: ' + [...e.target.files].map((f) => f.name + ' ' + f.size).join(', ');
+      });
+    }
+    document.getElementById('photo').addEventListener('click', () => document.getElementById('hidden-file').click());
     document.getElementById('name').addEventListener('input', (e) => {
       document.getElementById('live').textContent = 'Live: ' + e.target.value;
     });

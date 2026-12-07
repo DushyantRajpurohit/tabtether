@@ -35,7 +35,8 @@
         if (t === "checkbox") return "checkbox";
         if (t === "radio") return "radio";
         if (t === "range") return "slider";
-        if (["button", "submit", "reset", "image", "file", "color"].includes(t)) return "button";
+        if (t === "file") return "file";
+        if (["button", "submit", "reset", "image", "color"].includes(t)) return "button";
         if (t === "search") return "searchbox";
         if (t === "password") return "password";
         return "textbox";
@@ -70,7 +71,7 @@
     let n = el.getAttribute("aria-label");
     if (!n) {
       const ids = el.getAttribute("aria-labelledby");
-      if (ids) n = ids.split(/\s+/).map((id) => document.getElementById(id)?.innerText || "").join(" ");
+      if (ids) n = ids.split(/\s+/).map((id) => el.ownerDocument.getElementById(id)?.innerText || "").join(" ");
     }
     if (!n && el.labels && el.labels.length) n = [...el.labels].map((l) => l.innerText).join(" ");
     if (!n && el.tagName === "IMG") n = el.getAttribute("alt");
@@ -102,7 +103,7 @@
 
   function isInteractive(el, role) {
     if (role && INTERACTIVE_ROLES.has(role)) return true;
-    if (role === "password" || role === "listbox") return true;
+    if (role === "password" || role === "listbox" || role === "file") return true;
     if (el.isContentEditable && el.getAttribute("contenteditable") !== null) return true;
     return false;
   }
@@ -124,6 +125,11 @@
     if (name) parts.push(JSON.stringify(name));
     if (role === "password") {
       parts.push(el.value ? "(filled)" : "(empty)");
+    } else if (role === "file") {
+      const n = el.files ? el.files.length : 0;
+      parts.push(n ? `(${n} chosen)` : "(none chosen)");
+      if (el.accept) parts.push(`accepts ${clean(el.accept, 60)}`);
+      if (el.multiple) parts.push("multiple");
     } else if (isTextField(el) && !el.isContentEditable) {
       if (el.value) parts.push(`value=${JSON.stringify(clean(el.value, 80))}`);
     } else if (el.tagName === "SELECT") {
@@ -146,8 +152,9 @@
       if (href && !href.startsWith("javascript:")) {
         let short = href;
         try {
-          const u = new URL(href, location.href);
-          short = u.origin === location.origin ? u.pathname + u.search + u.hash : u.href;
+          const here = el.ownerDocument.location;
+          const u = new URL(href, here.href);
+          short = u.origin === here.origin ? u.pathname + u.search + u.hash : u.href;
         } catch {}
         parts.push(`→ ${clean(short, 80)}`);
       }
@@ -189,14 +196,23 @@
       if (truncated || SKIP.has(el.tagName)) return;
       if (!isVisible(el)) {
         // display:contents elements report invisible but their children render.
-        if (getComputedStyle(el).display !== "contents") return;
+        if (el.ownerDocument.defaultView.getComputedStyle(el).display !== "contents") return;
         for (const c of children(el)) walk(c, depth, textConsumed);
         return;
       }
       const role = roleOf(el) || (el.isContentEditable && el.hasAttribute("contenteditable") ? "textbox" : null);
 
       if (role === "iframe") {
-        emit(depth, `iframe ${JSON.stringify(clean(el.title || el.name || el.src, 80))} (contents not inspected)`);
+        // Same-origin frames (and about:blank or srcdoc ones) are read like the page itself.
+        // Frames from other sites stay closed: they are a different site the user has not approved here.
+        const label = JSON.stringify(clean(el.title || el.name || el.getAttribute("src") || "", 80));
+        const doc = frameDoc(el);
+        if (doc && doc.body) {
+          emit(depth, `iframe ${label}:`);
+          walk(doc.body, depth + 1, false);
+        } else {
+          emit(depth, `iframe ${label} (another site; contents not read)`);
+        }
         return;
       }
       if (isInteractive(el, role)) {
@@ -261,10 +277,26 @@
     const rects = [...el.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
     const r = rects[0] || el.getBoundingClientRect();
     if (r.width === 0 && r.height === 0) throw new Error(`Element ${ref} has no size on screen, so it cannot be clicked.`);
-    const x = Math.min(Math.max(r.left + r.width / 2, 1), innerWidth - 1);
-    const y = Math.min(Math.max(r.top + r.height / 2, 1), innerHeight - 1);
+    const doc = el.ownerDocument;
+    const view = doc.defaultView;
+    const lx = Math.min(Math.max(r.left + r.width / 2, 1), view.innerWidth - 1);
+    const ly = Math.min(Math.max(r.top + r.height / 2, 1), view.innerHeight - 1);
+    // Clicks go to the top-level viewport: add the offset of every frame the element sits in.
+    let x = lx;
+    let y = ly;
+    for (let d = doc; d !== document; ) {
+      const fe = d.defaultView.frameElement;
+      if (!fe) break;
+      const fr = fe.getBoundingClientRect();
+      const cs = fe.ownerDocument.defaultView.getComputedStyle(fe);
+      x += fr.left + fe.clientLeft + parseFloat(cs.paddingLeft || "0");
+      y += fr.top + fe.clientTop + parseFloat(cs.paddingTop || "0");
+      d = fe.ownerDocument;
+    }
+    x = Math.min(Math.max(x, 1), innerWidth - 1);
+    y = Math.min(Math.max(y, 1), innerHeight - 1);
     let warning;
-    const hit = document.elementFromPoint(x, y);
+    const hit = doc.elementFromPoint(lx, ly);
     if (hit && hit !== el && !el.contains(hit) && !hit.contains(el)) {
       const label = hit.tagName.toLowerCase() + (hit.id ? "#" + hit.id : "") +
         (typeof hit.className === "string" && hit.className ? "." + hit.className.trim().split(/\s+/)[0] : "");
@@ -278,13 +310,19 @@
   }
 
   function focusForTyping(ref, clear) {
-    const el = ref ? get(ref) : document.activeElement;
-    if (!el || el === document.body) throw new Error("Nothing has focus. Give a ref for the field to type into.");
+    const el = ref ? get(ref) : deepActive();
+    if (!el || el === el.ownerDocument.body) throw new Error("Nothing has focus. Give a ref for the field to type into.");
     if (el.tagName === "INPUT" && el.type === "password") {
       throw new Error("That is a password field. For safety the agent may not type into it: ask the user to fill it in.");
     }
     if (ref) {
       el.scrollIntoView({ block: "center", behavior: "instant" });
+      // An element inside a frame takes keyboard focus only once its frames have it.
+      const frames = [];
+      for (let d = el.ownerDocument; d !== document && d.defaultView.frameElement; d = d.defaultView.frameElement.ownerDocument) {
+        frames.unshift(d.defaultView.frameElement);
+      }
+      for (const fe of frames) fe.focus();
       el.focus();
     }
     if (clear) {
@@ -295,9 +333,9 @@
           // Some input types (number, email) do not support select(); setSelectionRange fails too.
         }
       } else if (el.isContentEditable) {
-        const range = document.createRange();
+        const range = el.ownerDocument.createRange();
         range.selectNodeContents(el);
-        const sel = getSelection();
+        const sel = el.ownerDocument.getSelection();
         sel.removeAllRanges();
         sel.addRange(range);
       }
@@ -306,7 +344,7 @@
   }
 
   function activeIsPassword() {
-    const el = document.activeElement;
+    const el = deepActive();
     return Boolean(el && el.tagName === "INPUT" && el.type === "password");
   }
 
@@ -341,7 +379,13 @@
   }
 
   function getText(maxChars) {
-    const t = (document.body?.innerText || "").replace(/\n{3,}/g, "\n\n").trim();
+    let t = document.body?.innerText || "";
+    for (const f of document.querySelectorAll("iframe")) {
+      const d = frameDoc(f);
+      const inner = d && d.body ? d.body.innerText.trim() : "";
+      if (inner) t += `\n\n[iframe ${clean(f.title || f.name || "", 60)}]\n${inner}`;
+    }
+    t = t.replace(/\n{3,}/g, "\n\n").trim();
     return t.length > maxChars ? t.slice(0, maxChars) + `\n… truncated at ${maxChars} characters.` : t;
   }
 
@@ -357,5 +401,127 @@
     }
   }
 
-  globalThis.__tt = { snapshot, locate, domClick, focusForTyping, activeIsPassword, scroll, getText, waitFor };
+  // ---------- frames ----------
+
+  function frameDoc(iframe) {
+    try {
+      return iframe.contentDocument || null; // null for frames from another site
+    } catch {
+      return null;
+    }
+  }
+
+  function deepActive() {
+    let a = document.activeElement;
+    while (a && (a.tagName === "IFRAME" || a.tagName === "FRAME")) {
+      const d = frameDoc(a);
+      if (!d || !d.activeElement || d.activeElement === d.body) break;
+      a = d.activeElement;
+    }
+    return a;
+  }
+
+  // ---------- sensitive actions ----------
+  // A heuristic, deliberately narrow: it asks for buttons whose label says they pay, buy, send,
+  // post or delete, and for any submit of a form holding card details. Plain links never ask.
+
+  const SENSITIVE = [
+    [/^(pay|pay now|pay \S+|make (a )?payment|buy|buy now|buy it now|purchase|place (your |my )?order|complete (your |my )?(order|purchase|payment|checkout)|confirm (and pay|order|purchase|payment|transfer|booking)|book now|subscribe|start (my |your )?(subscription|free trial|trial)|upgrade( now)?|donate|checkout|check out|proceed to (checkout|payment)|transfer|send money|withdraw)\b/i,
+      "This looks like it spends or moves money."],
+    [/^(send|post|publish|tweet|reply|repost|retweet|comment|post (comment|reply)|send (message|email|invite|request))\b/i,
+      "This looks like it sends or posts something in your name."],
+    [/^(delete|permanently delete|delete (account|repository|forever)|close (my |your )?account|deactivate|cancel (my |your )?(subscription|account|order|membership)|unsubscribe)\b/i,
+      "This looks like it deletes or cancels something."],
+  ];
+  const CARD_FIELD = 'input[autocomplete^="cc-"], input[name*="card" i][name*="num" i], input[id*="card" i][id*="num" i], input[name*="cvc" i], input[name*="cvv" i], input[autocomplete="cc-csc"]';
+
+  function hasCardFields(form) {
+    if (!form) return false;
+    if (form.querySelector(CARD_FIELD)) return true;
+    // Card fields often live in a payment provider's frame inside the form.
+    return [...form.querySelectorAll("iframe")].some((f) => /pay|card|stripe|braintree|adyen|checkout|razorpay/i.test(f.title + " " + f.name + " " + (f.getAttribute("src") || "")));
+  }
+
+  function isButtonLike(el) {
+    const role = roleOf(el);
+    if (el.tagName === "INPUT") return ["submit", "button", "image"].includes((el.type || "").toLowerCase());
+    return role === "button" || role === "menuitem" || el.tagName === "BUTTON";
+  }
+
+  function isSubmitter(el) {
+    if (el.tagName === "BUTTON") return (el.getAttribute("type") || "submit").toLowerCase() === "submit" && Boolean(el.form);
+    if (el.tagName === "INPUT") return ["submit", "image"].includes((el.type || "").toLowerCase()) && Boolean(el.form);
+    return false;
+  }
+
+  function sensitivity(el) {
+    if (!el || !isButtonLike(el)) return null;
+    const name = accName(el);
+    if (name && name.length <= 60) {
+      for (const [re, reason] of SENSITIVE) if (re.test(name)) return { what: `click "${name}"`, reason };
+    }
+    if (isSubmitter(el) && hasCardFields(el.form)) {
+      return { what: `submit "${name || "the form"}"`, reason: "This form holds card details." };
+    }
+    return null;
+  }
+
+  function clickInfo(ref) {
+    const el = get(ref);
+    const fileInput = el.tagName === "INPUT" && (el.type || "").toLowerCase() === "file";
+    return { fileInput, sensitive: fileInput ? null : sensitivity(el) };
+  }
+
+  // What pressing Enter (or Space) on the focused element would trigger, if it is sensitive.
+  function enterInfo(key = "Enter") {
+    const el = deepActive();
+    if (!el) return null;
+    if (isButtonLike(el)) return sensitivity(el);
+    if (/space| $/i.test(key)) return null;
+    const form = el.form || el.closest?.("form");
+    if (!form || !isTextField(el)) return null;
+    const submit = form.querySelector('button:not([type]), button[type="submit"], input[type="submit"], input[type="image"]');
+    const s = submit && sensitivity(submit);
+    if (s) return { what: `submit the form (${s.what.replace(/^(click|submit) /, "")})`, reason: s.reason };
+    if (hasCardFields(form)) return { what: "submit the form", reason: "This form holds card details." };
+    return null;
+  }
+
+  // ---------- uploads ----------
+
+  function fileInputFor(ref) {
+    const el = get(ref);
+    const isFile = (n) => n && n.tagName === "INPUT" && (n.type || "").toLowerCase() === "file";
+    let input = isFile(el) ? el : null;
+    if (!input && el.tagName === "LABEL" && isFile(el.control)) input = el.control;
+    if (!input) input = el.querySelector?.('input[type="file"]') || null;
+    if (!input && isFile(el.closest?.("label")?.control)) input = el.closest("label").control;
+    // A button that sits next to a hidden file input, as most upload widgets do.
+    for (let n = el.parentElement, i = 0; !input && n && i < 4; n = n.parentElement, i++) {
+      const found = n.querySelectorAll('input[type="file"]');
+      if (found.length === 1) input = found[0];
+    }
+    if (!input) {
+      throw new Error(`No file input found at ${ref}. If clicking it opens a file chooser, click it with browser_click first, then call browser_upload without a ref.`);
+    }
+    const mark = Math.random().toString(36).slice(2);
+    input.setAttribute("data-tabtether-upload", mark);
+    return { multiple: input.multiple, mark };
+  }
+
+  function unmarkUpload(mark) {
+    const walkDocs = (doc) => {
+      doc.querySelectorAll(`[data-tabtether-upload="${mark}"]`).forEach((n) => n.removeAttribute("data-tabtether-upload"));
+      for (const f of doc.querySelectorAll("iframe")) {
+        const d = frameDoc(f);
+        if (d) walkDocs(d);
+      }
+    };
+    walkDocs(document);
+  }
+
+  globalThis.__tt = {
+    snapshot, locate, domClick, focusForTyping, activeIsPassword, scroll, getText, waitFor,
+    clickInfo, enterInfo, fileInputFor, unmarkUpload,
+  };
 })();

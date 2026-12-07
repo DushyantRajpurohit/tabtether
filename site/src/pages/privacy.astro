@@ -1,0 +1,72 @@
+---
+import Base from '../layouts/Base.astro';
+import { site } from '../data/site';
+const updated = '7 December 2026';
+---
+<Base title="Privacy" description="What the tabtether extension and server store, where page content goes, and what never leaves your computer.">
+  <div class="wrap doc">
+    <article>
+      <header class="doc-head">
+        <h1 data-split="lines" data-intro>Privacy</h1>
+        <p class="lede" data-reveal="up" data-intro data-delay="0.1">tabtether has no servers, accounts or analytics. Everything below happens on your own computer.</p>
+        <p class="sub">Updated {updated}. Applies to the tabtether Chrome extension and the <code>tabtether</code> npm package.</p>
+      </header>
+
+      <section aria-labelledby="p1">
+        <h2 id="p1">What it reads</h2>
+        <p>The extension reads pages only in tabs an agent opened or that you shared from the popup, and only on sites you allowed. It reads them when your agent asks: an outline of the page, its text, or a screenshot.</p>
+        <p>It never reads your other tabs, your history, your bookmarks, your saved passwords or your cookies, and it refuses to type into password fields.</p>
+      </section>
+
+      <section aria-labelledby="p2">
+        <h2 id="p2">Where page content goes</h2>
+        <p>What the extension reads goes over a WebSocket to the tabtether server on <code>127.0.0.1</code>, on your computer, which hands it to the agent you connected (Claude Code, Codex, Gemini CLI, Cursor or another MCP client). Nothing goes to the developer or to any other server.</p>
+        <p>Your agent may send what it receives to its own AI provider, under that provider's privacy policy. tabtether does not control that, which is why it asks you before each new site, before sensitive actions, and before every upload.</p>
+      </section>
+
+      <section aria-labelledby="p3">
+        <h2 id="p3">What it stores</h2>
+        <ul>
+          <li><b>In Chrome's extension storage, on this computer:</b> the pairing token, the port, your settings, the sites you always allow or block, and, until Chrome closes, the agent tabs, the sites allowed for this session and the last 50 actions shown in the popup.</li>
+          <li><b>On disk:</b> the pairing token in <code>~/.tabtether/token</code>. Delete it to make a new one.</li>
+          <li><b>Files you upload</b> are read by Chrome from the paths the agent gives, only after you press Upload. <b>Downloads</b> from agent tabs land in your usual download folder; the extension remembers their ids until Chrome closes so it can tell the agent where they were saved.</li>
+        </ul>
+        <p>Removing the extension deletes everything it stored.</p>
+      </section>
+
+      <section aria-labelledby="p4">
+        <h2 id="p4">Why it asks for each permission</h2>
+        <dl class="perms">
+          <div><dt>debugger</dt><dd>Real mouse and keyboard input, screenshots and file inputs in agent tabs. Chrome shows its debugging bar while this is in use.</dd></div>
+          <div><dt>scripting, all sites</dt><dd>Reading the page outline in agent tabs. Which sites the agent may use is up to you, site by site.</dd></div>
+          <div><dt>tabs, tabGroups</dt><dd>Opening agent tabs and keeping them in the cyan "agent" group.</dd></div>
+          <div><dt>downloads</dt><dd>Telling the agent where a file it downloaded was saved. Your own downloads are never listed.</dd></div>
+          <div><dt>storage, alarms</dt><dd>Settings, and reconnecting to the local server when your agent starts.</dd></div>
+        </dl>
+      </section>
+
+      <section aria-labelledby="p5">
+        <h2 id="p5">Questions</h2>
+        <p>tabtether is open source under the MIT license, so you can check all of this in <a class="link" href={site.repo}>the code</a>. Ask anything in <a class="link" href={`${site.repo}/issues`}>GitHub issues</a>.</p>
+      </section>
+    </article>
+  </div>
+</Base>
+
+<style>
+  .doc { display: grid; grid-template-columns: minmax(0, 720px); justify-content: center; padding-top: 48px; padding-bottom: 120px; }
+  .doc-head { padding-bottom: 32px; border-bottom: 1px solid var(--c-line); margin-bottom: 8px; display: grid; gap: 14px; }
+  h1 { font-size: var(--t-h1); line-height: 0.95; letter-spacing: -0.045em; }
+  .sub { color: var(--c-muted); font-size: var(--t-s); }
+  section { padding-top: 44px; display: grid; gap: 14px; }
+  h2 { font-size: 1.625rem; letter-spacing: -0.03em; line-height: 1.15; }
+  article p, article li { color: #333c41; }
+  ul { padding-left: 1.2em; display: grid; gap: 10px; }
+  b { font-weight: 500; color: var(--c-fg); }
+  code { font: 0.875em var(--f-mono); background: var(--c-paper); box-shadow: inset 0 0 0 1px var(--c-line); padding: 1px 6px; border-radius: 6px; }
+  .perms { display: grid; }
+  .perms div { display: grid; grid-template-columns: 11rem 1fr; gap: 16px; padding: 14px 0; border-top: 1px solid var(--c-line); }
+  .perms dt { font: 500 0.875rem var(--f-mono); color: var(--c-accent); }
+  .perms dd { color: var(--c-muted); font-size: 0.9375rem; }
+  @media (max-width: 640px) { .perms div { grid-template-columns: 1fr; gap: 4px; } }
+</style>

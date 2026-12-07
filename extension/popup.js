@@ -17,7 +17,7 @@ function heldBy(locks, tabId) {
 }
 
 async function render() {
-  const local = await chrome.storage.local.get(["token", "port", "paused", "allowEvaluate", "blockedSites", "askNewSites", "allowedSites"]);
+  const local = await chrome.storage.local.get(["token", "port", "paused", "allowEvaluate", "blockedSites", "askNewSites", "askSensitive", "allowedSites"]);
   const sess = await chrome.storage.session.get(["status", "statusDetail", "agentTabs", "activity", "sessions", "tabLocks"]);
   const status = sess.status || (local.token ? "disconnected" : "needs-token");
   // Pausing is the user's stop button, so once paused that is what the pill shows.
@@ -43,6 +43,7 @@ async function render() {
   $("paused").checked = Boolean(local.paused);
   $("allowEvaluate").checked = Boolean(local.allowEvaluate);
   $("askNewSites").checked = local.askNewSites !== false;
+  $("askSensitive").checked = local.askSensitive !== false;
   for (const key of ["blockedSites", "allowedSites"]) {
     if (document.activeElement !== $(key)) $(key).value = (local[key] || []).join("\n");
   }
@@ -112,6 +113,7 @@ $("savePort").addEventListener("click", async () => {
 $("paused").addEventListener("change", (e) => chrome.storage.local.set({ paused: e.target.checked }));
 $("allowEvaluate").addEventListener("change", (e) => chrome.storage.local.set({ allowEvaluate: e.target.checked }));
 $("askNewSites").addEventListener("change", (e) => chrome.storage.local.set({ askNewSites: e.target.checked }));
+$("askSensitive").addEventListener("change", (e) => chrome.storage.local.set({ askSensitive: e.target.checked }));
 for (const key of ["blockedSites", "allowedSites"]) {
   $(key).addEventListener("change", (e) => {
     const sites = e.target.value

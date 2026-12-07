@@ -26,6 +26,7 @@ Most ways of letting an agent into your signed-in browser give it everything: ev
   <img src="docs/site-question.png" width="740" alt="The question tabtether shows in its own window: claude-code wants to use mybank.com, with Allow until Chrome closes, Always allow and Don't allow">
 
 - **One shortcut stops everything.** <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> pauses every agent at once from any Chrome window, and the toolbar badge turns orange. Press it again to resume. Change the keys in `chrome://extensions/shortcuts`.
+- **It asks before it pays, sends or deletes.** Even on a site you allowed, a click on a button like *Pay*, *Place order*, *Send*, *Post* or *Delete*, or submitting a form with card details, opens the same kind of question: *claude-code wants to click "Place order" on amazon.com*. Uploads always ask, and list the files. Plain links never ask. It is a label check, so name a site in **Blocked sites** if it must be off limits entirely.
 - **Never your passwords.** The agent cannot type into password fields. Running JavaScript in pages is off unless you allow it, and you can block sites outright.
 - **You see who did what.** Run Codex in one terminal and Claude Code in another: both work in the same Chrome, each with its own current tab, and the popup logs every action with the agent's name.
 - **Page content is untrusted.** Everything the agent reads comes back marked as untrusted, and pressing **Cancel** on Chrome's "is debugging this browser" bar pauses all agents.
@@ -47,7 +48,7 @@ tabtether extension
 
 That puts the extension in `~/.tabtether/extension` and prints the pairing token. Then open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked**, and pick that folder. After an update, run `tabtether extension` again and click the reload arrow on the tabtether card.
 
-No npm? Download `tabtether-extension-<version>.zip` from the [latest release](https://github.com/DushyantRajpurohit/tabtether/releases/latest), unzip it, and load that folder instead. (Tested on Chrome; see Limits below for other Chromium browsers.)
+No npm? Download `tabtether-extension-<version>.zip` from the [latest release](https://github.com/DushyantRajpurohit/tabtether/releases/latest), unzip it, and load that folder instead. (The tests run on Chrome, Edge and Brave.)
 
 **2. Add the server to your agent.** All of these run the same command.
 
@@ -107,6 +108,8 @@ Then ask your agent something like *"open my GitHub notifications and summarize 
 | `browser_get_text` | Visible text of the page |
 | `browser_wait_for` | Wait for text to appear or disappear, or for a few seconds |
 | `browser_evaluate` | Run JavaScript in the page (off until you allow it in the popup) |
+| `browser_upload` | Choose files for a file input, or for a file chooser a click opened; asks you first and names the files |
+| `browser_downloads` | Files that agent tabs downloaded (never your own), with where each was saved |
 | `browser_close` | Close an agent tab |
 | `browser_handoff` | Let go of a tab so another agent can carry on, optionally to a named agent with a note |
 
@@ -140,15 +143,17 @@ Click the toolbar icon to see which agents are connected, share or stop sharing 
 - The token lives in `~/.tabtether/token`. Delete the file to rotate it.
 - The extension never acts on a tab outside the agent's set. You can see that set in the tab group and in the popup.
 - With **Ask before new sites** on (the default), the extension will not read or act on a page until you have allowed its site. Sharing a tab allows its site until Chrome closes. A click that leads to a new site is fine; the next read of that page asks first.
+- With **Ask before sensitive actions** on (the default), clicks on buttons labelled to pay, buy, send, post or delete, and Enter in a form with card fields, wait for your OK, once per action. Uploads always ask, whatever the settings.
 - The site question opens in its own window with no button focused, so a stray Enter typed elsewhere cannot answer it.
 - The page script runs in the extension's isolated world, so page scripts cannot see or tamper with it.
 - Prompt injection is still the main risk of letting an agent read the web while you are signed in. Site approval limits where an injected instruction can send the agent, but a site you allowed can still contain one. Block sensitive sites (mail, banking) in the popup, and keep the agent's tabs to the task.
 
 ## Limitations
 
-- Iframes are listed but not inspected.
-- Chrome shows its "is debugging this browser" bar while the agent clicks or types. That bar is the visible indicator, and its Cancel button pauses the agent.
-- Tested on Chrome. Edge and Brave are Chromium and should work, but are untested.
+- Iframes from the page's own site are read and acted in like the page. Iframes from other sites (embedded payment forms, videos, ads) are listed but not read.
+- Chrome shows its "is debugging this browser" bar while an agent clicks, types or uploads, and for 20 seconds after; tabtether then lets go so the bar goes away. Its Cancel button pauses every agent.
+- The sensitive-action check reads button labels, so it can miss a button with an unusual label. It asks; it does not guarantee.
+- The end-to-end tests run on Chrome (Chromium), Edge and Brave. Firefox has no equivalent of the DevTools protocol access tabtether uses, so it is not supported.
 
 ## Development
 
@@ -156,6 +161,7 @@ Click the toolbar icon to see which agents are connected, share or stop sharing 
 npm install
 npx playwright-core install chromium   # browser for the end-to-end test
 npm test                               # builds, then drives a real Chromium with the extension
+TABTETHER_E2E_BROWSER=msedge node test/e2e.mjs                 # the same on Edge (or a path to brave.exe)
 node test/real-sites.mjs https://news.ycombinator.com/   # snapshot sizes on real sites
 ```
 
@@ -165,10 +171,8 @@ To use a local build in an agent, point the config at `node /path/to/tabtether/d
 
 ## Roadmap
 
-- Ask the user before sensitive actions on an allowed site (submit payment, send message)
-- Same-origin iframe snapshots
-- File uploads and downloads
-- Chrome Web Store and Firefox builds
+- Chrome Web Store listing
+- Reading iframes from other sites, each behind its own site question
 
 ## License
 

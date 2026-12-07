@@ -8,6 +8,7 @@ const DEFAULTS = {
   paused: false,
   blockedSites: [],
   askNewSites: true, // agents need the user's OK before they read or act on a site for the first time
+  askSensitive: true, // and before actions that pay, buy, send, post or delete, even on allowed sites
   allowedSites: [], // sites the user chose "Always allow" for
 };
 const ASK_TIMEOUT_MS = 60_000;
@@ -16,6 +17,9 @@ const LEASE_MS = 60_000;
 // A tab handed to a named agent is kept for that agent this long; after that anyone may take it.
 const RESERVE_MS = 10 * 60_000;
 const PROTOCOL_VERSION = 2;
+// Chrome shows its "is debugging this browser" bar while the extension is attached to any tab.
+// Detach when an agent has been quiet this long, so the bar shows only while agents act.
+const DETACH_IDLE_MS = 20_000;
 
 let ws = null;
 let retryDelay = 1000;
@@ -93,7 +97,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && "paused" in changes) {
     updateBadge();
     // Pausing also answers any open site question with "Don't allow".
-    if (changes.paused.newValue) for (const req of siteRequests.values()) req.finish("deny");
+    if (changes.paused.newValue) for (const req of questions.values()) req.finish("deny");
   }
 });
 
@@ -186,6 +190,7 @@ async function logActivity(entry) {
 }
 
 function summarize(method, p) {
+  if (Array.isArray(p.files)) return p.files.map((f) => f.name).join(", ");
   if (p.url) return p.url;
   if (p.action) return p.action;
   if (p.to || p.note) return [p.to && `to ${p.to}`, p.note && JSON.stringify(p.note.slice(0, 40))].filter(Boolean).join(" ");
@@ -240,15 +245,17 @@ async function siteApproved(url, s) {
   return hostBlocked(url, approvedSites);
 }
 
-const siteRequests = new Map(); // request id -> pending question, one per site at a time
+// Open questions to the user, each in its own small window: may this agent use a site
+// (kind "site"), may it take this sensitive action ("action"), may it upload these files ("upload").
+const questions = new Map(); // request id -> pending question
 
 // Waits until the user allows the site, or throws. Several calls for the same site share one question.
 async function ensureSiteAllowed(url, s, client) {
   if (!s.askNewSites) return;
   const site = siteOf(url);
   if (!site || (await siteApproved(url, s))) return;
-  let req = [...siteRequests.values()].find((r) => r.site === site);
-  if (!req) req = await askAboutSite(site, client || "An agent");
+  let req = [...questions.values()].find((r) => r.kind === "site" && r.site === site);
+  if (!req) req = await askUser({ kind: "site", site, client: client || "An agent" });
   const decision = await req.promise;
   if (decision === "deny") throw new Error(`The user did not allow the agent on ${site}.`);
   if (decision === "timeout") {
@@ -256,26 +263,41 @@ async function ensureSiteAllowed(url, s, client) {
   }
 }
 
-async function askAboutSite(site, client) {
+// Asks the user about one action (a sensitive click, an upload). Resolves if allowed, else throws.
+async function confirmAction({ kind, site, client, what, detail }) {
+  const req = await askUser({ kind, site: site || "this page", client: client || "An agent", what, detail });
+  const decision = await req.promise;
+  const doing = kind === "upload" ? "upload those files" : what;
+  if (decision === "deny") throw new Error(`The user did not allow the agent to ${doing}. Do not try another way to do it; ask the user.`);
+  if (decision === "timeout") {
+    throw new Error(`tabtether asked the user whether the agent may ${doing} and got no answer within ${ASK_TIMEOUT_MS / 1000}s. Ask the user, then try again.`);
+  }
+}
+
+const DECISION_WORDS = { once: "allowed", always: "always allowed", deny: "not allowed", timeout: "no answer" };
+
+async function askUser({ kind, site, client, what = "", detail = "" }) {
   const id = crypto.randomUUID();
   let resolve;
-  const req = { id, site, client, windowId: null, promise: new Promise((r) => (resolve = r)) };
+  const req = { id, kind, site, client, windowId: null, promise: new Promise((r) => (resolve = r)) };
   req.finish = async (decision) => {
-    if (!siteRequests.has(id)) return;
-    siteRequests.delete(id);
+    if (!questions.has(id)) return;
+    questions.delete(id);
     clearTimeout(req.timer);
-    if (decision === "once" || decision === "always") await approveSite(site, decision === "always");
-    await logActivity({ method: "site", client, detail: `${site}: ${{ once: "allowed once", always: "always allowed", deny: "not allowed", timeout: "no answer" }[decision]}`, ok: decision === "once" || decision === "always" });
-    resolve(decision === "once" || decision === "always" ? "allow" : decision);
+    const allowed = decision === "once" || (decision === "always" && kind === "site");
+    if (kind === "site" && allowed) await approveSite(site, decision === "always");
+    const about = kind === "site" ? site : `${what} on ${site}`;
+    await logActivity({ method: kind === "site" ? "site" : "asked", client, detail: `${about}: ${DECISION_WORDS[decision] || decision}`, ok: allowed });
+    resolve(allowed ? "allow" : decision === "always" ? "deny" : decision);
     if (req.windowId != null) chrome.windows.remove(req.windowId).catch(() => {});
   };
-  siteRequests.set(id, req);
+  questions.set(id, req);
   req.timer = setTimeout(() => req.finish("timeout"), ASK_TIMEOUT_MS);
 
   const width = 380;
-  const height = 360;
+  const height = kind === "site" ? 360 : 400;
   const at = await chrome.windows.getLastFocused().catch(() => null);
-  const url = chrome.runtime.getURL(`prompt.html?${new URLSearchParams({ id, site, client, seconds: String(ASK_TIMEOUT_MS / 1000) })}`);
+  const url = chrome.runtime.getURL(`prompt.html?${new URLSearchParams({ id, kind, site, client, what, detail, seconds: String(ASK_TIMEOUT_MS / 1000) })}`);
   try {
     const win = await chrome.windows.create({
       url,
@@ -293,7 +315,7 @@ async function askAboutSite(site, client) {
 }
 
 chrome.windows.onRemoved.addListener((windowId) => {
-  for (const req of siteRequests.values()) if (req.windowId === windowId) req.finish("deny");
+  for (const req of questions.values()) if (req.windowId === windowId) req.finish("deny");
 });
 
 async function addAgentTab(tab, owner) {
@@ -329,10 +351,8 @@ async function removeAgentTab(tabId, ungroup) {
     delete s.tabLocks[tabId];
     delete s.handoffs[tabId];
   });
-  if (attached.has(tabId)) {
-    attached.delete(tabId);
-    chrome.debugger.detach({ tabId }).catch(() => {});
-  }
+  detach(tabId);
+  choosers.delete(tabId);
   if (ungroup) chrome.tabs.ungroup(tabId).catch(() => {});
 }
 
@@ -418,6 +438,7 @@ async function resolveTab(p, s, { askSite = true, act = false } = {}) {
   if (act) {
     const note = await claimTab(tabId, p.session);
     if (note) p.__note = note;
+    lastAct = { tabId, client: p.session?.client || "agent", at: Date.now() };
   }
   await mutate(async (st) => {
     if (sid) st.currentTabs[sid] = tabId;
@@ -516,22 +537,57 @@ async function page(tabId, fn, args = []) {
   return out.v;
 }
 
-async function cdp(tabId, method, params = {}) {
-  if (!attached.has(tabId)) {
-    try {
-      await chrome.debugger.attach({ tabId }, "1.3");
-    } catch (e) {
-      if (!/already attached/i.test(String(e.message))) {
-        throw new Error(`Could not attach to tab ${tabId}: ${e.message}`);
-      }
+const detachTimers = new Map(); // tab id -> timer that detaches once the agent is quiet
+let detachIdleMs = DETACH_IDLE_MS; // the e2e test shortens this through storage
+chrome.storage.local.get("detachIdleMs").then((v) => { if (v.detachIdleMs) detachIdleMs = v.detachIdleMs; });
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && "detachIdleMs" in changes) detachIdleMs = changes.detachIdleMs.newValue || DETACH_IDLE_MS;
+});
+const choosers = new Map(); // tab id -> { backendNodeId, multiple, at }: a file chooser the page opened
+const pendingDownloads = new Map(); // download url -> { tabId, at }, from Page.downloadWillBegin
+
+async function attach(tabId) {
+  try {
+    await chrome.debugger.attach({ tabId }, "1.3");
+  } catch (e) {
+    if (!/already attached/i.test(String(e.message))) {
+      throw new Error(`Could not attach to tab ${tabId}: ${e.message}`);
     }
-    attached.add(tabId);
   }
+  attached.add(tabId);
+  // File choosers become events instead of native dialogs (which would hang the agent), and
+  // downloads report which tab started them.
+  await chrome.debugger.sendCommand({ tabId }, "Page.enable").catch(() => {});
+  await chrome.debugger.sendCommand({ tabId }, "Page.setInterceptFileChooserDialog", { enabled: true }).catch(() => {});
+}
+
+async function cdp(tabId, method, params = {}) {
+  if (!attached.has(tabId)) await attach(tabId);
+  clearTimeout(detachTimers.get(tabId));
+  detachTimers.set(tabId, setTimeout(() => detach(tabId), detachIdleMs));
   return chrome.debugger.sendCommand({ tabId }, method, params);
 }
 
+function detach(tabId) {
+  clearTimeout(detachTimers.get(tabId));
+  detachTimers.delete(tabId);
+  if (!attached.has(tabId)) return;
+  attached.delete(tabId);
+  chrome.debugger.detach({ tabId }).catch(() => {});
+}
+
+chrome.debugger.onEvent.addListener((source, method, params) => {
+  if (method === "Page.fileChooserOpened" && params.backendNodeId) {
+    choosers.set(source.tabId, { backendNodeId: params.backendNodeId, multiple: params.mode === "selectMultiple", at: Date.now() });
+  } else if (method === "Page.downloadWillBegin") {
+    pendingDownloads.set(params.url, { tabId: source.tabId, at: Date.now() });
+  }
+});
+
 chrome.debugger.onDetach.addListener(async (source, reason) => {
   attached.delete(source.tabId);
+  clearTimeout(detachTimers.get(source.tabId));
+  detachTimers.delete(source.tabId);
   // Pressing "Cancel" on Chrome's "is debugging this browser" bar is the user's stop button.
   if (reason === "canceled_by_user") {
     await chrome.storage.local.set({ paused: true });
@@ -601,6 +657,76 @@ async function guardPassword(tabId) {
   if (await page(tabId, "activeIsPassword")) {
     throw new Error("Focus is in a password field. For safety the agent may not type there: ask the user to fill it in.");
   }
+}
+
+// ---------- downloads started in agent tabs ----------
+
+let lastAct = null; // { tabId, client, at }: the agent action most recently started
+
+// A download belongs to an agent tab if DevTools saw that tab start it, or if it began right after
+// an agent acted in a tab (downloads started before the debugger attached). The user's own
+// downloads are never listed to agents.
+chrome.downloads.onCreated.addListener(async (item) => {
+  const now = Date.now();
+  let tabId = null;
+  const seen = pendingDownloads.get(item.url) || pendingDownloads.get(item.finalUrl);
+  if (seen && now - seen.at < 30_000) tabId = seen.tabId;
+  else if (lastAct && now - lastAct.at < 10_000) tabId = lastAct.tabId;
+  pendingDownloads.delete(item.url);
+  if (tabId == null) return;
+  const { agentTabs, tabLocks, tabOwners } = await session();
+  if (!agentTabs.includes(tabId)) return;
+  const client = tabLocks[tabId]?.client || (lastAct?.tabId === tabId ? lastAct.client : tabOwners[tabId]) || "agent";
+  const { downloads = [] } = await chrome.storage.session.get("downloads");
+  downloads.unshift({ id: item.id, tabId, client, at: now });
+  await chrome.storage.session.set({ downloads: downloads.slice(0, 30) });
+  await logActivity({ method: "download", client, detail: item.finalUrl || item.url, ok: true });
+});
+
+async function agentDownloads(since = 0, tabId) {
+  const { downloads = [] } = await chrome.storage.session.get("downloads");
+  const out = [];
+  for (const d of downloads) {
+    if (d.at < since || (tabId != null && d.tabId !== tabId)) continue;
+    const [item] = await chrome.downloads.search({ id: d.id });
+    if (!item) continue;
+    out.push({
+      id: item.id,
+      tabId: d.tabId,
+      client: d.client,
+      url: item.finalUrl || item.url,
+      file: item.filename || "",
+      state: item.state, // in_progress, interrupted, complete
+      error: item.error || "",
+      bytes: item.bytesReceived,
+      total: item.totalBytes,
+      danger: item.danger && item.danger !== "safe" && item.danger !== "accepted" ? item.danger : "",
+      startedAt: item.startTime,
+    });
+  }
+  return out;
+}
+
+// After a click or key press: what it started that the agent should know about.
+async function sideEffects(tabId, since) {
+  const notes = [];
+  const chooser = choosers.get(tabId);
+  if (chooser && chooser.at >= since) {
+    notes.push("A file chooser opened. Use browser_upload without a ref to choose the files (the user is asked first), or press Escape to cancel.");
+  }
+  await sleep(300);
+  for (const d of await agentDownloads(since, tabId)) {
+    const name = d.file ? d.file.split(/[\\/]/).pop() : d.url;
+    notes.push(`Started a download: ${name} (${d.state.replace("_", " ")}). browser_downloads shows its progress and where it was saved.`);
+  }
+  return notes.join("\n");
+}
+
+// ---------- asking before sensitive actions ----------
+
+async function confirmIfSensitive(tab, info, p, s) {
+  if (!info || !s.askSensitive) return;
+  await confirmAction({ kind: "action", site: siteOf(tab.url || "") || "this page", client: p.session?.client, what: info.what, detail: info.reason });
 }
 
 // ---------- commands from the server ----------
@@ -729,6 +855,12 @@ const METHODS = {
 
   async click(p, s) {
     const tab = await resolveTab(p, s, { act: true });
+    const info = await page(tab.id, "clickInfo", [p.ref]);
+    if (info.fileInput) {
+      throw new Error(`${p.ref} is a file input. Use browser_upload with ref ${p.ref} to choose files; the user is asked first.`);
+    }
+    await confirmIfSensitive(tab, info.sensitive, p, s);
+    const since = Date.now();
     const loc = await page(tab.id, "locate", [p.ref]);
     const button = p.button || "left";
     const clicks = p.double ? 2 : 1;
@@ -743,7 +875,8 @@ const METHODS = {
       await page(tab.id, "domClick", [p.ref]); // Fallback when the debugger cannot attach.
     }
     await settle(tab.id);
-    return pageInfo(tab.id, loc.warning);
+    const effects = await sideEffects(tab.id, since);
+    return pageInfo(tab.id, [loc.warning, effects].filter(Boolean).join("\n"));
   },
 
   async type(p, s) {
@@ -753,8 +886,11 @@ const METHODS = {
     if (p.text) await cdp(tab.id, "Input.insertText", { text: p.text });
     else if (p.clear !== false && hadValue) await pressKey(tab.id, "Backspace");
     if (p.submit) {
+      await confirmIfSensitive(tab, await page(tab.id, "enterInfo"), p, s);
+      const since = Date.now();
       await pressKey(tab.id, "Enter");
       await settle(tab.id);
+      return pageInfo(tab.id, await sideEffects(tab.id, since));
     }
     return pageInfo(tab.id);
   },
@@ -762,9 +898,68 @@ const METHODS = {
   async pressKey(p, s) {
     const tab = await resolveTab(p, s, { act: true });
     if ([...p.key].length === 1 || /^Shift\+.$/i.test(p.key)) await guardPassword(tab.id);
+    if (/(^|\+)(Enter|Space| )$/i.test(p.key)) await confirmIfSensitive(tab, await page(tab.id, "enterInfo", [p.key]), p, s);
+    const since = Date.now();
     await pressKey(tab.id, p.key);
     await settle(tab.id);
-    return pageInfo(tab.id);
+    return pageInfo(tab.id, await sideEffects(tab.id, since));
+  },
+
+  async upload(p, s) {
+    const tab = await resolveTab(p, s, { act: true });
+    const files = Array.isArray(p.files) ? p.files : [];
+    if (!files.length) throw new Error("Give at least one file.");
+    let target;
+    if (p.ref) {
+      const input = await page(tab.id, "fileInputFor", [p.ref]);
+      target = { multiple: input.multiple, mark: input.mark };
+    } else {
+      const c = choosers.get(tab.id);
+      if (!c || Date.now() - c.at > 5 * 60_000) {
+        throw new Error("No file chooser is open in this tab. Give the ref of the file input (or the button next to it) from browser_snapshot.");
+      }
+      target = { multiple: c.multiple, backendNodeId: c.backendNodeId };
+    }
+    if (files.length > 1 && !target.multiple) throw new Error("This file input takes one file. Upload one at a time.");
+    const names = files.map((f) => `${f.name} (${f.size < 1024 ? f.size + " B" : Math.round(f.size / 1024) + " KB"})`);
+    // Uploads always ask, whatever the settings: a file sent to a site cannot be taken back.
+    await confirmAction({
+      kind: "upload",
+      site: siteOf(tab.url || "") || "this page",
+      client: p.session?.client,
+      what: `upload ${files.length === 1 ? "a file" : files.length + " files"}`,
+      detail: names.join("\n"),
+    });
+    let nodeId;
+    try {
+      if (target.mark) {
+        await cdp(tab.id, "DOM.getDocument", { depth: -1, pierce: true });
+        const search = await cdp(tab.id, "DOM.performSearch", { query: `[data-tabtether-upload="${target.mark}"]`, includeUserAgentShadowDOM: false });
+        const found = search.resultCount
+          ? await cdp(tab.id, "DOM.getSearchResults", { searchId: search.searchId, fromIndex: 0, toIndex: 1 })
+          : { nodeIds: [] };
+        await cdp(tab.id, "DOM.discardSearchResults", { searchId: search.searchId }).catch(() => {});
+        nodeId = found.nodeIds[0];
+        if (!nodeId) throw new Error("The file input left the page. Take a new browser_snapshot.");
+        await cdp(tab.id, "DOM.setFileInputFiles", { files: files.map((f) => f.path), nodeId });
+      } else {
+        await cdp(tab.id, "DOM.setFileInputFiles", { files: files.map((f) => f.path), backendNodeId: target.backendNodeId });
+        choosers.delete(tab.id);
+      }
+    } finally {
+      if (target.mark) await page(tab.id, "unmarkUpload", [target.mark]).catch(() => {});
+    }
+    await settle(tab.id);
+    return { ...(await pageInfo(tab.id)), count: files.length };
+  },
+
+  async downloads(p, s) {
+    if (p.tabId != null) await resolveTab(p, s, { askSite: false });
+    const waitMs = Math.min(Math.max(Number(p.waitSeconds) || 0, 0), 60) * 1000;
+    if (waitMs) {
+      await waitUntil(async () => (await agentDownloads(0, p.tabId)).every((d) => d.state !== "in_progress"), waitMs);
+    }
+    return { downloads: await agentDownloads(0, p.tabId) };
   },
 
   async scroll(p, s) {
@@ -868,11 +1063,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     } else if (msg.type === "reconnect") {
       reconnect();
     } else if (msg.type === "site-decision") {
-      const req = siteRequests.get(msg.id);
+      const req = questions.get(msg.id);
       if (req && ["once", "always", "deny"].includes(msg.decision)) await req.finish(msg.decision);
     } else if (msg.type === "site-pending") {
       // The question window pings while open, which also keeps this service worker awake.
-      sendResponse({ ok: siteRequests.has(msg.id) });
+      sendResponse({ ok: questions.has(msg.id) });
       return;
     }
     sendResponse({ ok: true });

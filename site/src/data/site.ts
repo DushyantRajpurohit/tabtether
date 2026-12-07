@@ -10,7 +10,7 @@ export const site = {
   title: 'tabtether · Give your agent a tab, not your browser',
   description:
     'An MCP server and Chrome extension. Codex, Claude Code, Gemini CLI or Cursor work in your real Chrome, only in their own tabs and on sites you allow.',
-  version: '0.3.2',
+  version: '0.4.0',
   repo: 'https://github.com/DushyantRajpurohit/tabtether',
   npm: 'https://www.npmjs.com/package/tabtether',
   registry: 'https://registry.modelcontextprotocol.io/v0/servers?search=tabtether',
@@ -160,6 +160,7 @@ export const outlineLogin = {
 export const rules = [
   { title: 'Its own tabs', text: 'It touches tabs it opened and tabs you share from the popup. Nothing else, and you can see the group.' },
   { title: 'Sites you allow', text: 'Allow a site until Chrome closes, always, or not at all. Block mail and banking outright.' },
+  { title: 'It asks before it pays or sends', text: 'Even on a site you allowed, buttons like Pay, Place order, Send, Post and Delete wait for your OK. Uploads always ask, and name the files.' },
   { title: 'One key stops it', text: 'Alt+Shift+P from any Chrome window. Pressing Cancel on Chrome’s debugging bar pauses agents too.' },
   { title: 'Page content is untrusted', text: 'Everything the agent reads comes back marked as untrusted, so its instructions don’t pass as yours.' },
 ];
@@ -178,6 +179,8 @@ export const tools: [string, string][] = [
   ['browser_get_text', 'Visible text of the page'],
   ['browser_wait_for', 'Wait for text to appear or disappear, or for a few seconds'],
   ['browser_evaluate', 'Run JavaScript in the page, off until you allow it'],
+  ['browser_upload', 'Choose files for a file input; asks you first and names the files'],
+  ['browser_downloads', 'Files that agent tabs downloaded, never your own, and where each was saved'],
   ['browser_close', 'Close an agent tab'],
   ['browser_handoff', 'Let go of a tab so another agent can carry on, with a note'],
 ];
@@ -185,9 +188,11 @@ export const tools: [string, string][] = [
 /* ---------------- Honest limits ---------------- */
 export const limits = [
   { title: 'Prompt injection is still the real risk', text: 'Site approval limits where an injected instruction can send the agent, but a site you allowed can still contain one. Keep agent tabs to the task.' },
-  { title: 'Chrome only, for now', text: 'Tested on Chrome. Edge and Brave are Chromium and should work, but are untested. Firefox is on the roadmap.' },
-  { title: 'Not on the Web Store yet', text: 'You load the extension from a folder with one command. A store listing is on the roadmap.' },
-  { title: 'Iframes are listed, not read', text: 'The outline names each frame. Same-origin frame snapshots are next.' },
+  { title: 'The sensitive-action check reads labels', text: 'It asks before buttons labelled to pay, send, post or delete, and before card forms are sent. A button with an odd label can slip past, so block sites that must stay off limits.' },
+  { title: 'Iframes from other sites stay closed', text: 'Frames from the page’s own site are read and clicked like the page. Embedded frames from other sites, like payment forms and videos, are listed but not read.' },
+  { title: 'Chrome shows a debugging bar', text: 'It appears while an agent clicks, types or uploads, and goes away 20 seconds after the agent stops. Its Cancel button pauses every agent.' },
+  { title: 'Chromium only', text: 'The tests run on Chrome, Edge and Brave. Firefox gives extensions no DevTools access, so it is not supported.' },
+  { title: 'Not on the Web Store yet', text: 'You load the extension from a folder with one command. A store listing is on the way.' },
 ];
 
 /* ---------------- Setup ---------------- */

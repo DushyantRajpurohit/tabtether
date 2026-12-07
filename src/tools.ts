@@ -1,5 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { basename, isAbsolute, resolve } from "node:path";
 import { z } from "zod";
 import type { Bridge } from "./bridge.js";
 
@@ -38,6 +41,26 @@ interface PageResult {
   title: string;
   url: string;
   note?: string;
+}
+
+interface Download {
+  id: number;
+  tabId: number;
+  client: string;
+  url: string;
+  file: string;
+  state: "in_progress" | "interrupted" | "complete";
+  error: string;
+  bytes: number;
+  total: number;
+  danger: string;
+}
+
+function size(n: number): string {
+  if (n < 0) return "unknown size";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
 interface TabInfo {
@@ -309,6 +332,63 @@ export function registerTools(server: McpServer, bridge: Bridge): void {
     safe(async (args: { tabId?: number; text?: string; gone: boolean; timeoutSeconds: number }) => {
       const r = await bridge.call<PageResult>("waitFor", args, (args.timeoutSeconds + 10) * 1000);
       return text(describePage(r, "Done waiting."));
+    }),
+  );
+
+  server.registerTool(
+    "browser_upload",
+    {
+      title: "Upload files",
+      description:
+        "Choose local files for a file input: give the ref of the input (or of the upload button next to it) from browser_snapshot, " +
+        "or no ref when browser_click just opened a file chooser. The user is always asked first, with the file names, " +
+        "because a file sent to a site cannot be taken back.",
+      inputSchema: {
+        tabId,
+        ref: ref.optional(),
+        paths: z.array(z.string()).min(1).max(20).describe("Absolute paths of the files on this computer (~ is allowed)."),
+      },
+    },
+    safe(async (args: { tabId?: number; ref?: string; paths: string[] }) => {
+      const files = [];
+      for (const p of args.paths) {
+        const full = resolve(p.startsWith("~") ? homedir() + p.slice(1) : p);
+        if (!isAbsolute(p) && !p.startsWith("~")) throw new Error(`Give an absolute path, not ${p}.`);
+        const st = await stat(full).catch(() => null);
+        if (!st) throw new Error(`No such file: ${full}`);
+        if (!st.isFile()) throw new Error(`Not a file: ${full}`);
+        files.push({ path: full, name: basename(full), size: st.size });
+      }
+      const r = await bridge.call<PageResult & { count: number }>("upload", { tabId: args.tabId, ref: args.ref, files }, 120_000);
+      return text(describePage(r, `Uploaded ${r.count === 1 ? "1 file" : `${r.count} files`}.`));
+    }),
+  );
+
+  server.registerTool(
+    "browser_downloads",
+    {
+      title: "List downloads",
+      description:
+        "List files that agent tabs downloaded (not the user's own downloads), newest first, with where each was saved. " +
+        "Set waitSeconds to wait for downloads still in progress.",
+      inputSchema: {
+        tabId: z.number().int().optional().describe("Only downloads started in this tab."),
+        waitSeconds: z.number().min(0).max(60).default(0),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    safe(async (args: { tabId?: number; waitSeconds: number }) => {
+      const r = await bridge.call<{ downloads: Download[] }>("downloads", args, (args.waitSeconds + 15) * 1000);
+      if (!r.downloads.length) return text("No downloads from agent tabs yet.");
+      const lines = r.downloads.map((d) => {
+        const where = d.file || "(not saved yet)";
+        const state =
+          d.state === "complete" ? `done, ${size(d.total > 0 ? d.total : d.bytes)}`
+          : d.state === "interrupted" ? `failed${d.error ? ` (${d.error})` : ""}`
+          : `in progress, ${size(d.bytes)} of ${size(d.total)}`;
+        return `- ${where}\n  ${state}; from ${d.url} in tab ${d.tabId} (${d.client})${d.danger ? `; Chrome flagged it: ${d.danger}` : ""}`;
+      });
+      return text(lines.join("\n"));
     }),
   );
 

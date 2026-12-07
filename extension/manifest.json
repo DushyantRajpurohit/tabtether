@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "tabtether",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "Let AI agents (Codex, Gemini CLI, Cursor, Claude and other MCP clients) use tabs you allow in your real Chrome.",
   "minimum_chrome_version": "120",
   "permissions": [
@@ -10,7 +10,8 @@
     "scripting",
     "debugger",
     "storage",
-    "alarms"
+    "alarms",
+    "downloads"
   ],
   "host_permissions": [
     "<all_urls>"

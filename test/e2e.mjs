@@ -3,7 +3,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -19,6 +19,12 @@ const bridgePort = 47900 + Math.floor(Math.random() * 90);
 const fixture = readFileSync(join(root, "test", "fixture.html"));
 const site = createServer((req, res) => {
   res.setHeader("content-type", "text/html");
+  if (req.url === "/report.txt") {
+    res.setHeader("content-type", "text/plain");
+    res.setHeader("content-disposition", 'attachment; filename="report.txt"');
+    res.end("quarterly numbers\n");
+    return;
+  }
   if (req.url === "/page2.html") res.end("<!doctype html><title>Page two</title><h1>Second page</h1>");
   else if (req.url === "/slow.html") setTimeout(() => res.end("<!doctype html><title>Slow page</title><h1>Slow</h1>"), 4000);
   else res.end(fixture);
@@ -28,11 +34,19 @@ const base = `http://127.0.0.1:${site.address().port}`;
 
 // ---- browser with the extension ----
 const profile = mkdtempSync(join(tmpdir(), "tabtether-profile-"));
+// TABTETHER_E2E_BROWSER picks another Chromium browser: a Playwright channel (msedge) or the
+// path of an executable (Brave). Branded builds ignore --load-extension unless told not to.
+const pick = process.env.TABTETHER_E2E_BROWSER;
 const context = await chromium.launchPersistentContext(profile, {
   headless: true,
-  channel: "chromium",
-  args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`],
+  ...(!pick ? { channel: "chromium" } : /[\\/]/.test(pick) ? { executablePath: pick } : { channel: pick }),
+  args: [
+    `--disable-extensions-except=${extensionPath}`,
+    `--load-extension=${extensionPath}`,
+    ...(pick ? ["--disable-features=DisableLoadExtensionCommandLineSwitch"] : []),
+  ],
 });
+console.log(`  browser: ${context.browser()?.version() ?? (pick || "chromium")}`);
 const sw = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"));
 const setLocal = (values) => sw.evaluate((v) => chrome.storage.local.set(v), values);
 await setLocal({ token, port: bridgePort });
@@ -82,12 +96,14 @@ function refOf(snapshot, pattern) {
 
 // Runs an agent call that should make the extension ask about a site, then answers the
 // question window like a user would: a button ("once", "always", "deny") or closing it.
-async function answerSite(decision, run, question) {
+async function answerSite(decision, run, question, inspect) {
   const opened = context.waitForEvent("page", { predicate: (p) => p.url().includes("/prompt.html"), timeout: 10_000 });
   const result = run();
   const prompt = await opened;
   await prompt.waitForSelector("h1");
+  await prompt.waitForLoadState("domcontentloaded"); // prompt.js has filled in the question
   if (question) assert.match((await prompt.textContent("h1")).replace(/\s+/g, " "), question);
+  if (inspect) await inspect(prompt);
   if (decision === "close") await prompt.close();
   else await prompt.click(`[data-decision="${decision}"]`);
   return result;
@@ -104,7 +120,7 @@ async function step(name, fn) {
 try {
   await step("lists tools", async () => {
     const { tools } = await client.listTools();
-    assert.equal(tools.length, 14);
+    assert.equal(tools.length, 16);
   });
 
   await step("asks before a new site; Don't allow refuses", async () => {
@@ -212,6 +228,91 @@ try {
   await step("navigate back", async () => {
     const r = await ok("browser_navigate", { action: "back" });
     assert.match(r.text, /Fixture/);
+  });
+
+  const outText = async () => (await ok("browser_get_text", {})).text;
+
+  await step("reads a same-origin iframe and clicks and types inside it", async () => {
+    const s = (await ok("browser_snapshot", {})).text;
+    assert.match(s, /iframe "Inner frame":/);
+    await ok("browser_type", { ref: refOf(s, /textbox "Frame field"/), text: "in a frame" });
+    await ok("browser_click", { ref: refOf(s, /button "Frame button"/) });
+    assert.match(await outText(), /Frame clicked: in a frame/);
+  });
+
+  await step("asks before a sensitive click; Don't allow stops it", async () => {
+    const s = (await ok("browser_snapshot", {})).text;
+    const pay = refOf(s, /button "Pay/);
+    const r = await answerSite("deny", () => agentA.call("browser_click", { ref: pay }), /e2e wants to click "Pay ₹499" on 127\.0\.0\.1/);
+    assert.ok(r.isError);
+    assert.match(r.text, /did not allow the agent to click "Pay ₹499"/);
+    assert.doesNotMatch(await outText(), /Paid/);
+    const r2 = await answerSite("once", () => agentA.call("browser_click", { ref: pay }));
+    assert.ok(!r2.isError, r2.text);
+    assert.match(await outText(), /Paid/);
+  });
+
+  await step("Enter in a form with card fields asks first", async () => {
+    const s = (await ok("browser_snapshot", {})).text;
+    const r = await answerSite("deny", () => agentA.call("browser_type", { ref: refOf(s, /textbox "Card number"/), text: "4242", submit: true }), /wants to submit the form \("Continue"\) on 127\.0\.0\.1/);
+    assert.ok(r.isError);
+    assert.doesNotMatch(await outText(), /Card form sent/);
+  });
+
+  await step("a sensitive click does not ask when the user turned asking off", async () => {
+    await setLocal({ askSensitive: false });
+    await ok("browser_click", { ref: refOf((await ok("browser_snapshot", {})).text, /button "Pay/) });
+    await setLocal({ askSensitive: true });
+  });
+
+  const upDir = mkdtempSync(join(tmpdir(), "tabtether-up-"));
+  const upFile = join(upDir, "notes.txt");
+  writeFileSync(upFile, "hello");
+
+  await step("uploads only after the user sees the file names", async () => {
+    const s = (await ok("browser_snapshot", {})).text;
+    assert.match(s, /file "Attach file" \(none chosen\)/);
+    const attach = refOf(s, /file "Attach file"/);
+    await fails("browser_click", { ref: attach }, /is a file input. Use browser_upload/);
+    const denied = await answerSite("deny", () => agentA.call("browser_upload", { ref: attach, paths: [upFile] }));
+    assert.ok(denied.isError);
+    let listed = "";
+    const r = await answerSite("once", () => agentA.call("browser_upload", { ref: attach, paths: [upFile] }), /wants to upload a file on 127\.0\.0\.1/, async (p) => {
+      listed = await p.textContent("#files");
+    });
+    assert.ok(!r.isError, r.text);
+    assert.match(listed, /notes\.txt \(5 B\)/);
+    assert.match(await outText(), /Files: notes\.txt 5/);
+    await fails("browser_upload", { ref: attach, paths: [join(upDir, "missing.txt")] }, /No such file/);
+  });
+
+  await step("a button that opens a file chooser hands it to browser_upload", async () => {
+    const s = (await ok("browser_snapshot", {})).text;
+    const r = await ok("browser_click", { ref: refOf(s, /button "Upload photo"/) });
+    assert.match(r.text, /A file chooser opened/);
+    const up = await answerSite("once", () => agentA.call("browser_upload", { paths: [upFile] }));
+    assert.ok(!up.isError, up.text);
+    assert.match(await outText(), /Files: notes\.txt 5/);
+  });
+
+  await step("lists downloads started in agent tabs", async () => {
+    const s = (await ok("browser_snapshot", {})).text;
+    const r = await ok("browser_click", { ref: refOf(s, /link "Download report"/) });
+    assert.match(r.text, /Started a download/);
+    const d = (await ok("browser_downloads", { waitSeconds: 10 })).text;
+    // Playwright saves downloads under random names, so match the line after the path.
+    assert.match(d, /\n {2}done, 18 B; from http:\/\/127\.0\.0\.1:\d+\/report\.txt in tab \d+ \(e2e\)/);
+  });
+
+  await step("the debugger detaches once the agent is quiet", async () => {
+    await setLocal({ detachIdleMs: 1500 });
+    await ok("browser_press_key", { key: "Escape" });
+    // Playwright is itself attached over DevTools, so ask the extension, not chrome.debugger.getTargets().
+    const attachedNow = () => sw.evaluate(() => attached.size > 0);
+    assert.equal(await attachedNow(), true);
+    await new Promise((r) => setTimeout(r, 2500));
+    assert.equal(await attachedNow(), false);
+    await setLocal({ detachIdleMs: null });
   });
 
   await step("evaluate is off until the user allows it", async () => {
