@@ -1,0 +1,132 @@
+---
+import { Image } from 'astro:assets';
+import Base from '../layouts/Base.astro';
+import Replay from '../components/Replay.astro';
+import Copy from '../components/Copy.astro';
+import { site, rules, tools, limits } from '../data/site';
+import popup from '../assets/popup.png';
+---
+<Base current="home">
+  <section class="intro wrap" aria-labelledby="h1">
+    <h1 id="h1">Give your agent a tab, <span>not your browser.</span></h1>
+    <div class="intro-side">
+      <p class="lede">tabtether is an MCP server and a Chrome extension. Your agent works in your real, signed-in Chrome, inside a fence you can see, and asks before every new site.</p>
+      <div class="intro-act" data-reveal="up" data-intro data-delay="0.1">
+        <Copy text="npx -y tabtether" />
+        <a class="btn ghost" href="/setup/"><span class="roll"><span>Setup guide</span><span aria-hidden="true">Setup guide</span></span><svg class="arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></a>
+      </div>
+    </div>
+    <p class="works" data-reveal="fade" data-intro data-delay="0.25"><span>Works with</span> {site.agents.map((a) => <b>{a}</b>)}</p>
+  </section>
+
+  <Replay />
+
+  <section class="fence wrap" aria-labelledby="fence-h">
+    <div class="fence-text">
+      <h2 class="h2" id="fence-h" data-split="lines">It starts from nothing. You add to it.</h2>
+      <p class="lede" data-reveal="up">Most ways of letting an agent into your signed-in browser hand it every tab, every site and every cookie. tabtether gives it none of that until you do.</p>
+      <dl class="rules">
+        {rules.map((r) => (<div data-reveal="up"><dt>{r.title}</dt><dd>{r.text}</dd></div>))}
+      </dl>
+    </div>
+    <figure class="fence-shot" data-reveal="clip">
+      <Image src={popup} alt="The tabtether popup. Light: connected to codex and claude-code, sharing news.ycombinator.com, with Ask before new sites on and two blocked sites. Dark: every agent paused." widths={[480, 740, 1480]} sizes="(max-width: 900px) 92vw, 640px" loading="lazy" />
+      <figcaption>The popup, connected and paused. It follows your system's light or dark mode.</figcaption>
+    </figure>
+  </section>
+
+  <section class="tools wrap" id="tools" aria-labelledby="tools-h">
+    <div class="tools-head">
+      <h2 class="h2" id="tools-h" data-split="lines">Fourteen tools. Nothing hidden.</h2>
+      <p class="lede" data-reveal="up">Pages come back as outlines with refs. In the session above, GitHub's sign-in page cost about 300 tokens and the whole repo page about 6k. Screenshots are there when layout matters.</p>
+    </div>
+    <table data-reveal="up">
+      <caption class="sr-only">tabtether's MCP tools</caption>
+      <thead class="sr-only"><tr><th scope="col">Tool</th><th scope="col">What it does</th></tr></thead>
+      <tbody>{tools.map(([n, d]) => <tr><th scope="row"><code>{n}</code></th><td>{d}</td></tr>)}</tbody>
+    </table>
+  </section>
+
+  <section class="limits wrap" aria-labelledby="limits-h">
+    <h2 class="h2" id="limits-h" data-split="lines">What it doesn't do yet.</h2>
+    <div class="limits-grid">
+      {limits.map((l) => (<div data-reveal="up"><h3>{l.title}</h3><p>{l.text}</p></div>))}
+    </div>
+  </section>
+
+  <section class="band" aria-labelledby="band-h">
+    <div class="wrap band-in">
+      <h2 class="h2" id="band-h" data-split="lines">Two commands, one token.</h2>
+      <pre data-reveal="up" tabindex="0"><span class="c"># the server, plus the extension folder and your pairing token</span>
+<span class="p">$</span> npm i -g tabtether
+<span class="p">$</span> tabtether extension
+
+<span class="c"># then: chrome://extensions → Load unpacked → paste the token in the popup</span></pre>
+      <div class="band-act" data-reveal="up">
+        <a class="btn on-dark" href="/setup/"><span class="roll"><span>Read the setup guide</span><span aria-hidden="true">Read the setup guide</span></span><svg class="arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></a>
+        <a class="link-dark" href={site.repo}>Star it on GitHub</a>
+      </div>
+    </div>
+  </section>
+</Base>
+
+<style>
+  .intro { display: grid; grid-template-columns: 7fr 5fr; gap: 20px 56px; align-items: end; padding-top: clamp(40px, 7vh, 80px); padding-bottom: 28px; }
+  h1 { font-size: var(--t-h1); line-height: 0.95; letter-spacing: -0.045em; max-width: 12ch; }
+  h1 span { color: var(--c-accent); }
+  .intro-side { display: grid; gap: 22px; padding-bottom: 6px; }
+  .intro-act { display: flex; gap: 10px; flex-wrap: wrap; }
+  .intro-act .btn { height: 48px; }
+  .works { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 22px; padding-top: 18px; border-top: 1px solid var(--c-line); font-size: var(--t-s); color: var(--c-muted); }
+  .works b { font-weight: 500; color: var(--c-fg); }
+
+  .fence { display: grid; grid-template-columns: 5fr 7fr; gap: 64px; align-items: center; padding-top: 140px; }
+  .fence-text { display: grid; gap: 20px; }
+  .rules { display: grid; gap: 0; margin-top: 12px; }
+  .rules div { padding: 16px 0; border-top: 1px solid var(--c-line); display: grid; grid-template-columns: 11rem 1fr; gap: 16px; }
+  .rules dt { font-weight: 500; }
+  .rules dd { color: var(--c-muted); font-size: 0.9375rem; }
+  .fence-shot { background: var(--c-paper); border-radius: var(--r-box); padding: clamp(16px, 3vw, 36px); box-shadow: 0 0 0 1px var(--c-line); }
+  .fence-shot img { border-radius: 12px; width: 100%; }
+  .fence-shot figcaption { margin-top: 14px; font-size: var(--t-xs); color: var(--c-muted); }
+
+  .tools { display: grid; grid-template-columns: 4fr 8fr; gap: 56px; padding-top: 140px; align-items: start; }
+  .tools-head { display: grid; gap: 16px; position: sticky; top: 32px; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.9375rem; }
+  th, td { padding: 12px 0; border-top: 1px solid var(--c-line); vertical-align: top; text-align: left; font-weight: 400; }
+  tbody tr:last-child > * { border-bottom: 1px solid var(--c-line); }
+  th { width: 40%; padding-right: 16px; }
+  th code { font-size: 0.875rem; color: var(--c-accent); font-weight: 500; }
+  tbody tr > * { transition: background 0.25s; }
+  @media (hover: hover) { tbody tr:hover > * { background: rgb(255 255 255 / 0.7); } }
+  th, td { padding-left: 10px; } th { padding-left: 10px; }
+
+  .limits { padding-top: 120px; display: grid; gap: 36px; }
+  .limits-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 32px; }
+  .limits-grid div { border-top: 2px solid var(--c-fg); padding-top: 14px; }
+  .limits-grid h3 { font-size: 1rem; letter-spacing: -0.015em; margin-bottom: 6px; line-height: 1.3; }
+  .limits-grid p { color: var(--c-muted); font-size: 0.9375rem; }
+
+  .band { margin-top: 120px; background: var(--c-term); color: var(--c-term-fg); padding: 96px 0; }
+  .band-in { display: grid; grid-template-columns: 5fr 7fr; gap: 24px 56px; align-items: start; }
+  .band h2 { color: #fff; }
+  .band pre { grid-row: span 2; margin: 0; padding: 24px 26px; border-radius: var(--r-box); background: #151b1e; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06); font-size: 0.9375rem; line-height: 1.8; overflow-x: auto; }
+  .band .c { color: var(--c-term-muted); } .band .p { color: var(--c-group); }
+  .band-act { display: flex; gap: 22px; align-items: center; flex-wrap: wrap; }
+  .link-dark { color: #fff; background: linear-gradient(currentColor 0 0) left bottom / 100% 1px no-repeat; padding-bottom: 2px; transition: background-size 0.35s var(--out); font-size: var(--t-s); }
+  @media (hover: hover) { .link-dark:hover { background-size: 100% 2px; } }
+  .band :focus-visible { outline-color: var(--c-group); }
+
+  @media (max-width: 900px) {
+    .intro, .fence, .tools, .band-in { grid-template-columns: 1fr; }
+    .intro { padding-top: 24px; gap: 20px; }
+    .fence, .tools { padding-top: 96px; gap: 32px; }
+    .tools-head { position: static; }
+    .rules div { grid-template-columns: 1fr; gap: 4px; }
+    .limits-grid { grid-template-columns: 1fr 1fr; gap: 28px 20px; }
+    th { width: auto; display: block; border-bottom: 0; padding-bottom: 0; } td { display: block; border-top: 0; padding-top: 2px; }
+    tbody tr:last-child > th { border-bottom: 0; }
+    .band { padding: 72px 0; margin-top: 96px; }
+  }
+  @media (max-width: 560px) { .limits-grid { grid-template-columns: 1fr; } .cmd { flex: 1; justify-content: space-between; } }
+</style>

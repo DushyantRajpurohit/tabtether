@@ -1,0 +1,15 @@
+---
+import { site } from '../data/site';
+---
+<footer class="site-footer">
+  <div class="wrap">
+    <p>tabtether {site.version} · MIT · built by <a class="link" href={site.author.href}>{site.author.name}</a></p>
+    <nav aria-label="Elsewhere">
+      <a href={site.repo}>GitHub</a>
+      <a href={site.npm}>npm</a>
+      <a href={site.registry}>MCP Registry</a>
+      <a href={site.releases}>Releases</a>
+    </nav>
+    <div class="colophon"><span>Set in Geist and Geist Mono.</span><span>Not affiliated with Google or Anthropic.</span></div>
+  </div>
+</footer>

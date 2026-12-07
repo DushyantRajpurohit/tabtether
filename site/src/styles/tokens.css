@@ -1,0 +1,45 @@
+@font-face { font-family: 'Geist'; src: url('/fonts/geist-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Geist'; src: url('/fonts/geist-500-normal.woff2') format('woff2'); font-weight: 500; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Geist'; src: url('/fonts/geist-600-normal.woff2') format('woff2'); font-weight: 600; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Geist Mono'; src: url('/fonts/geist-mono-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Geist Mono'; src: url('/fonts/geist-mono-500-normal.woff2') format('woff2'); font-weight: 500; font-style: normal; font-display: swap; }
+/* Metric-matched fallback so the swap doesn't shift the hero. */
+@font-face { font-family: 'Geist Fallback'; src: local('Arial'); size-adjust: 104%; ascent-override: 92%; descent-override: 22%; line-gap-override: 0%; }
+
+:root {
+  --c-bg: #eef1f2;
+  --c-paper: #ffffff;
+  --c-fg: #111416;
+  --c-muted: #566067;
+  --c-line: #d6dde0;
+  --c-term: #0d1113;
+  --c-term-fg: #dfe5e8;
+  --c-term-muted: #8a959c;
+  --c-accent: #0a7183;
+  --c-group: #12b5cb;
+  --c-tint: #dff2f5;
+  --c-refuse: #c4261d;
+  --c-pause: #b25000;
+  --c-pause-fill: #ff9500;
+
+  --f-body: 'Geist', 'Geist Fallback', system-ui, sans-serif;
+  --f-mono: 'Geist Mono', ui-monospace, 'Cascadia Mono', Consolas, monospace;
+
+  --t-h1: clamp(2.75rem, 1.3rem + 5.6vw, 5.25rem);
+  --t-h2: clamp(2rem, 1.4rem + 2.6vw, 3rem);
+  --t-h3: clamp(1.25rem, 1.1rem + 0.6vw, 1.5rem);
+  --t-body: 1.0625rem;
+  --t-s: 0.875rem;
+  --t-xs: 0.8125rem;
+
+  --max: 1320px;
+  --gutter: 32px;
+  --r-box: 20px;
+  --r-ctl: 10px;
+
+  --spring: cubic-bezier(0.32, 1.25, 0.5, 1);
+  --out: cubic-bezier(0.16, 1, 0.3, 1);
+  --z-header: 50;
+  --z-bar: 90;
+}
+@media (max-width: 767px) { :root { --gutter: 18px; --t-body: 1rem; } }

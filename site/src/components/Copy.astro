@@ -1,0 +1,4 @@
+---
+const { text, label = 'Copy' } = Astro.props;
+---
+<div class="cmd"><span><span class="prompt" aria-hidden="true">$ </span>{text}</span><button class="copy" type="button" data-copy={text} aria-label={`Copy ${text}`}>{label}</button></div>

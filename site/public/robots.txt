@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://tabtether.pages.dev/sitemap-index.xml

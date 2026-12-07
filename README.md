@@ -2,6 +2,8 @@
 
 **Give your agent a tab, not your browser.**
 
+**Website: [tabtether.pages.dev](https://tabtether.pages.dev)**, with a replay of a real recorded session.
+
 tabtether lets any MCP agent (Codex CLI, Gemini CLI, Cursor, VS Code, Claude Code, or your own) work in your real, signed-in Chrome, but only in the tabs and on the sites you hand it. You can see that fence, and one shortcut stops every agent.
 
 ![tabtether demo: Chrome asks whether claude-code may use news.ycombinator.com; once allowed, the agent reads the page as an outline and clicks; refusals for unshared tabs, unallowed sites and password fields; Alt+Shift+P pauses every agent](docs/demo.gif)

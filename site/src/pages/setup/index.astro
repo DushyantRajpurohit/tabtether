@@ -1,0 +1,119 @@
+---
+import Base from '../../layouts/Base.astro';
+import Copy from '../../components/Copy.astro';
+import { site, configs } from '../../data/site';
+const toc = [
+  ['extension', 'Load the extension'],
+  ['server', 'Add the server to your agent'],
+  ['pair', 'Pair them once'],
+  ['first', 'Your first task'],
+  ['several', 'Several agents, one Chrome'],
+  ['update', 'Updating'],
+  ['local', 'Using a local build'],
+];
+---
+<Base title="Setup" description="Set up tabtether in about two minutes: load the Chrome extension, add the MCP server to Claude Code, Codex, Gemini CLI, Cursor or VS Code, and pair them once." current="setup">
+  <div class="wrap doc">
+    <aside class="toc" aria-label="On this page">
+      <p>On this page</p>
+      <ol>{toc.map(([id, t]) => <li><a class="draw" href={`#${id}`}>{t}</a></li>)}</ol>
+    </aside>
+    <article>
+      <header class="doc-head">
+        <h1 data-split="lines" data-intro>Setup</h1>
+        <p class="lede" data-reveal="up" data-intro data-delay="0.1">About two minutes. You need Node 20 or newer and Chrome. Every agent runs the same command, so you can add more later.</p>
+      </header>
+
+      <section id="extension" aria-labelledby="s1">
+        <h2 id="s1"><span>1</span>Load the extension</h2>
+        <p>It isn't on the Chrome Web Store yet, so Chrome loads it from a folder. This puts the extension in <code>~/.tabtether/extension</code> and prints your pairing token:</p>
+        <div class="cmds"><Copy text="npm i -g tabtether" /><Copy text="tabtether extension" /></div>
+        <ol class="sub">
+          <li>Open <code>chrome://extensions</code> and turn on <b>Developer mode</b>.</li>
+          <li>Click <b>Load unpacked</b> and pick <code>~/.tabtether/extension</code>.</li>
+          <li>Pin the tabtether icon so you can see its badge.</li>
+        </ol>
+        <p class="aside">No npm? Download <code>tabtether-extension-{site.version}.zip</code> from the <a class="link" href={site.releases}>latest release</a>, unzip it, and load that folder instead.</p>
+      </section>
+
+      <section id="server" aria-labelledby="s2">
+        <h2 id="s2"><span>2</span>Add the server to your agent</h2>
+        <p>Pick yours. Each one starts its own tabtether process; they share one Chrome.</p>
+        {configs.map((c) => (
+          <div class="cfg">
+            <div class="cfg-head"><h3>{c.agent}</h3><span>{c.file}</span></div>
+            <pre tabindex="0">{c.code}</pre>
+            {c.note && <p class="aside">{c.note}</p>}
+          </div>
+        ))}
+        <div class="callout">
+          <h3>On Windows</h3>
+          <p>Wrap the command in <code>cmd /c</code>. If <code>npx</code> is slow on your machine it can miss the agent's startup timeout. In that case install once with <code>npm i -g tabtether</code> and use <code>cmd /c tabtether</code> as the command. It starts in a couple of seconds.</p>
+        </div>
+      </section>
+
+      <section id="pair" aria-labelledby="s3">
+        <h2 id="s3"><span>3</span>Pair them once</h2>
+        <p>Paste the token that <code>tabtether extension</code> printed into the tabtether popup in Chrome. Lost it? Print it again:</p>
+        <div class="cmds"><Copy text="tabtether token" /></div>
+        <p>The badge turns green (<b>ON</b>) whenever an agent session is running. The token lives in <code>~/.tabtether/token</code>; delete the file to rotate it.</p>
+      </section>
+
+      <section id="first" aria-labelledby="s4">
+        <h2 id="s4">Your first task</h2>
+        <p>Ask your agent something like <q>open my GitHub notifications and summarize what needs a reply</q>. The first time it wants github.com, Chrome asks you. Choose <b>Allow until Chrome closes</b> and watch its tab appear in the cyan <b>agent</b> group.</p>
+        <p>To stop everything at once, press <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>P</kbd> in any Chrome window. Change the keys in <code>chrome://extensions/shortcuts</code>.</p>
+      </section>
+
+      <section id="several" aria-labelledby="s5">
+        <h2 id="s5">Several agents, one Chrome</h2>
+        <p>Run Codex in one terminal and Claude Code in another. The first session listens on <code>127.0.0.1:47821</code>; later ones join it, and if it exits another takes over within a second or two.</p>
+        <p>Any agent can read any agent tab, but only one acts in it at a time. When one is done it can pass the tab on, logins and form contents intact:</p>
+        <pre tabindex="0">browser_handoff {`{ "to": "codex", "note": "Cart is filled. Check out with the saved card." }`}</pre>
+        <p>A hold ends after 60 seconds without activity, or a few seconds after its agent exits, so a crashed agent never locks a tab for good.</p>
+      </section>
+
+      <section id="update" aria-labelledby="s6">
+        <h2 id="s6">Updating</h2>
+        <p>Update the package, refresh the extension folder, then click the reload arrow on the tabtether card in <code>chrome://extensions</code>.</p>
+        <div class="cmds"><Copy text="npm i -g tabtether@latest" /><Copy text="tabtether extension" /></div>
+      </section>
+
+      <section id="local" aria-labelledby="s7">
+        <h2 id="s7">Using a local build</h2>
+        <p>Clone the <a class="link" href={site.repo}>repository</a>, run <code>npm install</code>, and point your agent's config at <code>node /path/to/tabtether/dist/index.js</code> in place of <code>npx -y tabtether</code>. <code>npm test</code> builds and drives a real Chromium with the extension.</p>
+      </section>
+    </article>
+  </div>
+</Base>
+
+<style>
+  .doc { display: grid; grid-template-columns: 220px minmax(0, 720px); gap: 72px; padding-top: 48px; padding-bottom: 120px; }
+  .toc { position: sticky; top: 32px; align-self: start; font-size: var(--t-s); }
+  .toc p { color: var(--c-muted); margin-bottom: 10px; }
+  .toc ol { list-style: none; padding: 0; display: grid; gap: 4px; }
+  .toc a { color: var(--c-muted); padding: 4px 0; display: inline-block; }
+  .doc-head { padding-bottom: 32px; border-bottom: 1px solid var(--c-line); margin-bottom: 8px; display: grid; gap: 14px; }
+  h1 { font-size: var(--t-h1); line-height: 0.95; letter-spacing: -0.045em; }
+  section { padding-top: 48px; scroll-margin-top: 24px; display: grid; gap: 16px; }
+  h2 { font-size: 1.625rem; letter-spacing: -0.03em; line-height: 1.15; display: flex; align-items: center; gap: 12px; }
+  h2 span { width: 30px; height: 30px; border-radius: 50%; background: var(--c-fg); color: #fff; font: 500 0.875rem/30px var(--f-mono); text-align: center; flex: none; }
+  h3 { font-size: 1rem; letter-spacing: -0.01em; }
+  article p, .sub { color: #333c41; }
+  code { font-size: 0.875em; padding: 1px 6px; border-radius: 6px; background: var(--c-paper); box-shadow: inset 0 0 0 1px var(--c-line); white-space: nowrap; }
+  kbd { font: 500 0.8125rem var(--f-mono); padding: 1px 7px; border-radius: 6px; background: var(--c-paper); box-shadow: inset 0 0 0 1px var(--c-line), 0 1px 0 var(--c-line); }
+  .cmds { display: flex; gap: 10px; flex-wrap: wrap; }
+  .sub { padding-left: 1.2em; display: grid; gap: 6px; }
+  .aside { font-size: 0.9375rem; color: var(--c-muted) !important; }
+  pre { margin: 0; padding: 18px 20px; border-radius: 14px; background: var(--c-term); color: var(--c-term-fg); font-size: 0.875rem; line-height: 1.7; overflow-x: auto; }
+  .cfg { display: grid; gap: 8px; margin-top: 8px; }
+  .cfg-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .cfg-head span { font: 0.8125rem var(--f-mono); color: var(--c-muted); }
+  .callout { margin-top: 12px; padding: 18px 20px; border-radius: 14px; background: var(--c-paper); box-shadow: inset 0 0 0 1px var(--c-line); display: grid; gap: 6px; }
+  q { font-style: italic; }
+  @media (max-width: 900px) {
+    .doc { grid-template-columns: 1fr; gap: 24px; padding-top: 24px; }
+    .toc { position: static; display: none; }
+    code { white-space: normal; overflow-wrap: anywhere; }
+  }
+</style>
