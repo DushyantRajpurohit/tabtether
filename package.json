@@ -12,7 +12,8 @@
     "test": "npm run build && node test/e2e.mjs",
     "check:sites": "node test/real-sites.mjs",
     "icons": "node scripts/icons.mjs",
-    "shots:popup": "node scripts/popup-shots.mjs"
+    "shots:popup": "node scripts/popup-shots.mjs",
+    "shots:question": "node scripts/site-question-shot.mjs"
   },
   "keywords": [
     "mcp",
