@@ -76,11 +76,19 @@
     </section>
 
     <section class="section" aria-labelledby="h-allowed">
-      <h2 id="h-allowed">Allowed sites</h2>
+      <h2 id="h-allowed">Allowed for every agent</h2>
       <div class="group">
-        <textarea id="allowedSites" rows="2" spellcheck="false" aria-labelledby="h-allowed" aria-describedby="allowed-foot" placeholder="None yet. You add sites by choosing Always allow."></textarea>
+        <textarea id="allowedSites" rows="2" spellcheck="false" aria-labelledby="h-allowed" aria-describedby="allowed-foot" placeholder="None. Add a domain every agent may use."></textarea>
       </div>
-      <p id="allowed-foot" class="foot">Agents use these without asking. Subdomains are included.</p>
+      <p id="allowed-foot" class="foot">Every agent uses these without asking. Subdomains are included.</p>
+    </section>
+
+    <section class="section" aria-labelledby="h-agent-allowed">
+      <h2 id="h-agent-allowed">Allowed for one agent</h2>
+      <div class="group">
+        <textarea id="agentSites" rows="3" spellcheck="false" aria-labelledby="h-agent-allowed" aria-describedby="agent-allowed-foot" placeholder="None yet. You add sites by choosing Always allow."></textarea>
+      </div>
+      <p id="agent-allowed-foot" class="foot">One line per agent: its name, a colon, then its sites. Other agents still ask, even in a tab handed to them.</p>
     </section>
 
     <section class="section" aria-labelledby="h-blocked">

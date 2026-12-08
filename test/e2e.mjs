@@ -139,8 +139,9 @@ try {
     const r = await answerSite("once", () => agentA.call("browser_open", { url: `${base}/` }));
     assert.ok(!r.isError, r.text);
     assert.match(r.text, /Fixture/);
-    const { approvedSites } = await sw.evaluate(() => chrome.storage.session.get("approvedSites"));
-    assert.deepEqual(approvedSites, ["127.0.0.1"]);
+    const { sessionSites, approvedSites = [] } = await sw.evaluate(() => chrome.storage.session.get(["sessionSites", "approvedSites"]));
+    assert.deepEqual(Object.values(sessionSites), [["127.0.0.1"]]); // for this agent session only
+    assert.deepEqual(approvedSites, []);
   });
 
   let snap;
@@ -360,8 +361,9 @@ try {
     const r = await answerSite("always", () => agentA.call("browser_navigate", { url: other }), /e2e wants to use localhost/);
     assert.ok(!r.isError, r.text);
     assert.match(r.text, /Page two/);
-    const { allowedSites } = await sw.evaluate(() => chrome.storage.local.get("allowedSites"));
-    assert.deepEqual(allowedSites, ["localhost"]);
+    const { allowedSites, agentSites } = await sw.evaluate(() => chrome.storage.local.get(["allowedSites", "agentSites"]));
+    assert.deepEqual(agentSites, { e2e: ["localhost"] }); // for this agent only
+    assert.deepEqual(allowedSites ?? [], []);
     await ok("browser_get_text", {}); // no second question
     await ok("browser_navigate", { action: "back" });
   });
@@ -382,7 +384,9 @@ try {
     await ok("browser_open", { url: `${base}/` });
     const b = await connectAgent("agent-b");
     extraAgents.push(b);
-    const r = await b.ok("browser_open", { url: `${base}/page2.html` });
+    // e2e's grant for this site is not agent-b's: it asks for itself.
+    const r = await answerSite("once", () => b.call("browser_open", { url: `${base}/page2.html` }), /agent-b wants to use 127\.0\.0\.1/);
+    assert.ok(!r.isError, r.text);
     assert.match(r.text, /Page two/);
     // Each session keeps its own current tab.
     assert.match((await ok("browser_get_text", {})).text, /Fixture form/);
@@ -437,6 +441,22 @@ try {
     assert.equal(tabLocks[aTab].client, "e2e");
   });
 
+  await step("a handed-over tab does not carry the first agent's site grants", async () => {
+    const b = extraAgents[0];
+    await ok("browser_open", { url: `http://localhost:${new URL(base).port}/page2.html` }); // e2e: Always allow
+    const tabId = Number((await ok("browser_tabs")).text.match(/^\* (\d+) /m)[1]);
+    await ok("browser_handoff", { tabId, to: "agent-b", note: "your turn" });
+    const denied = await answerSite("deny", () => b.call("browser_scroll", { tabId }), /agent-b wants to use localhost/);
+    assert.ok(denied.isError);
+    assert.match(denied.text, /did not allow the agent on localhost/);
+    const allowed = await answerSite("once", () => b.call("browser_scroll", { tabId }), /agent-b wants to use localhost/);
+    assert.ok(!allowed.isError, allowed.text);
+    assert.match(allowed.text, /e2e handed this tab to you: "your turn"/);
+    const { agentSites } = await sw.evaluate(() => chrome.storage.local.get("agentSites"));
+    assert.deepEqual(agentSites, { e2e: ["localhost"] }); // agent-b's "once" stays with its session
+    await b.ok("browser_close", { tabId });
+  });
+
   await step("when the first session exits, the next one takes over", async () => {
     const b = extraAgents[0];
     await b.fails("browser_snapshot", {}, /no current tab \(it was closed or handed off\)/);
@@ -446,16 +466,21 @@ try {
     assert.match(r.text, /Page two/);
     const c = await connectAgent("agent-c"); // joins b, the new hub
     extraAgents.push(c);
-    await c.ok("browser_open", { url: `${base}/` });
+    const opened = await answerSite("once", () => c.call("browser_open", { url: `${base}/` }), /agent-c wants to use/);
+    assert.ok(!opened.isError, opened.text);
     const { sessions } = await sw.evaluate(() => chrome.storage.session.get("sessions"));
     assert.deepEqual(sessions.map((x) => x.client).sort(), ["agent-b", "agent-c"]);    // Agent A held its tab when it exited; that hold is dropped after a short grace period.
     let held = true;
-    for (let i = 0; i < 40 && held; i++) {
+    // So are the sites it was allowed "for this session"; agent-b's and agent-c's stay.
+    let grants = 0;
+    for (let i = 0; i < 40 && (held || grants !== 2); i++) {
       await new Promise((r) => setTimeout(r, 250));
-      const { tabLocks } = await sw.evaluate(() => chrome.storage.session.get("tabLocks"));
+      const { tabLocks, sessionSites } = await sw.evaluate(() => chrome.storage.session.get(["tabLocks", "sessionSites"]));
       held = Boolean(tabLocks[aTab]);
+      grants = Object.keys(sessionSites).length;
     }
     assert.equal(held, false);
+    assert.equal(grants, 2);
     await c.ok("browser_scroll", { tabId: aTab });
   });
 

@@ -21,9 +21,9 @@ agent ──MCP (stdio)──> tabtether server ──WebSocket 127.0.0.1──>
 Most ways of letting an agent into your signed-in browser give it everything: every tab, every site, every cookie. tabtether starts from nothing and you add to it.
 
 - **Only its own tabs.** The agent can touch tabs it opened and tabs you share from the popup, nothing else. They sit in a cyan "agent" tab group, so you can see the fence.
-- **Only sites you allow.** The first time an agent wants to use a site, Chrome asks you: *claude-code wants to use github.com*. Allow it until Chrome closes, always allow it, or don't. No answer in 60 seconds counts as no. The agent's call simply waits for your answer.
+- **Only sites you allow.** The first time an agent wants to use a site, Chrome asks you: *claude-code wants to use github.com*. Allow it for this agent session, always allow it for this agent, or don't. The answer belongs to the agent that asked: another agent, even one handed the same tab, gets its own question. No answer in 60 seconds counts as no. The agent's call simply waits for your answer.
 
-  <img src="docs/site-question.png" width="740" alt="The question tabtether shows in its own window: claude-code wants to use mybank.com, with Allow until Chrome closes, Always allow and Don't allow">
+  <img src="docs/site-question.png" width="740" alt="The question tabtether shows in its own window: claude-code wants to use mybank.com, with Allow for this session, Always allow and Don't allow">
 
 - **One shortcut stops everything.** <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> pauses every agent at once from any Chrome window, and the toolbar badge turns orange. Press it again to resume. Change the keys in `chrome://extensions/shortcuts`.
 - **It asks before it pays, sends or deletes.** Even on a site you allowed, a click on a button like *Pay*, *Place order*, *Send*, *Post* or *Delete*, or submitting a form with card details, opens the same kind of question: *claude-code wants to click "Place order" on amazon.com*. Uploads always ask, and list the files. Plain links never ask. It is a label check, so name a site in **Blocked sites** if it must be off limits entirely.
@@ -129,11 +129,13 @@ browser_handoff { "to": "codex", "note": "Cart is filled. Check out with the sav
 
 With `to`, the tab is kept for that agent for up to 10 minutes. Use a name, or a session id when two agents share a name; `browser_tabs` lists both. Without `to`, any agent may take it. The note arrives with the next agent's first action in the tab.
 
+The tab is handed over, but the first agent's site permissions are not. Before the next agent can read or act on the page, it needs its own OK for that site, so a long run across several agents never drifts onto a site you approved for someone else. Tabs you share yourself are the exception: sharing allows the tab's site for every agent until Chrome closes.
+
 A hold also ends after 60 seconds without activity, or a few seconds after its agent exits, so a crashed agent never locks a tab for good. The popup shows which agent is using the tab you are on.
 
 ## The popup
 
-Click the toolbar icon to see which agents are connected, share or stop sharing the current tab, pause every agent, edit the sites agents may use without asking and the sites they may never use, and read the log of recent actions. It follows your system's light or dark mode.
+Click the toolbar icon to see which agents are connected, share or stop sharing the current tab, pause every agent, edit the sites agents may use without asking (for every agent, or per agent) and the sites they may never use, and read the log of recent actions. It follows your system's light or dark mode.
 
 <img src="docs/popup.png" width="740" alt="The tabtether popup in light mode, connected to codex and claude-code, and in dark mode with every agent paused">
 
@@ -142,7 +144,7 @@ Click the toolbar icon to see which agents are connected, share or stop sharing 
 - The server listens on `127.0.0.1` only. It accepts the extension from a `chrome-extension://` origin, and other agent sessions only with no Origin header, which browsers always send. Both must present the pairing token. A web page that opens `ws://127.0.0.1:47821` gets nowhere.
 - The token lives in `~/.tabtether/token`. Delete the file to rotate it.
 - The extension never acts on a tab outside the agent's set. You can see that set in the tab group and in the popup.
-- With **Ask before new sites** on (the default), the extension will not read or act on a page until you have allowed its site. Sharing a tab allows its site until Chrome closes. A click that leads to a new site is fine; the next read of that page asks first.
+- With **Ask before new sites** on (the default), the extension will not read or act on a page until you have allowed its site. An approval covers only the agent that asked: *Allow for this session* ends when that agent session exits, and *Always allow* is kept for that agent name. Sharing a tab allows its site for every agent until Chrome closes. A click that leads to a new site is fine; the next read of that page asks first.
 - With **Ask before sensitive actions** on (the default), clicks on buttons labelled to pay, buy, send, post or delete, and Enter in a form with card fields, wait for your OK, once per action. Uploads always ask, whatever the settings.
 - The site question opens in its own window with no button focused, so a stray Enter typed elsewhere cannot answer it.
 - The page script runs in the extension's isolated world, so page scripts cannot see or tamper with it.

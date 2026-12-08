@@ -9,7 +9,8 @@ const DEFAULTS = {
   blockedSites: [],
   askNewSites: true, // agents need the user's OK before they read or act on a site for the first time
   askSensitive: true, // and before actions that pay, buy, send, post or delete, even on allowed sites
-  allowedSites: [], // sites the user chose "Always allow" for
+  allowedSites: [], // sites every agent may use without asking (kept from before per-agent grants; editable)
+  agentSites: {}, // agent name -> sites the user chose "Always allow" for, for that agent only
 };
 const ASK_TIMEOUT_MS = 60_000;
 // An agent that acts in a tab holds it until it hands it off, or until it has done nothing there for this long.
@@ -229,33 +230,48 @@ function siteOf(url) {
   }
 }
 
-async function approveSite(site, always) {
-  if (always) {
-    const { allowedSites = [] } = await chrome.storage.local.get("allowedSites");
-    if (!allowedSites.includes(site)) await chrome.storage.local.set({ allowedSites: [...allowedSites, site] });
+// A grant belongs to whoever it was given to, so a tab handed to another agent does not carry it over:
+//   "Always allow"         -> that agent (by name), kept across restarts     (local agentSites)
+//   "Allow for this session" -> that one agent session, until it exits        (session sessionSites)
+//   sharing a tab yourself -> every agent, until Chrome closes                (session approvedSites)
+// plus the "every agent" list in settings (local allowedSites).
+const addSite = (list = [], site) => (list.includes(site) ? list : [...list, site]);
+
+async function approveSite(site, how, who) {
+  if (how === "always" && who?.client) {
+    const { agentSites = {} } = await chrome.storage.local.get("agentSites");
+    agentSites[who.client] = addSite(agentSites[who.client], site);
+    await chrome.storage.local.set({ agentSites });
+  } else if (how === "session" && who?.id) {
+    const { sessionSites = {} } = await chrome.storage.session.get("sessionSites");
+    sessionSites[who.id] = addSite(sessionSites[who.id], site);
+    await chrome.storage.session.set({ sessionSites });
   } else {
     const { approvedSites = [] } = await chrome.storage.session.get("approvedSites");
-    if (!approvedSites.includes(site)) await chrome.storage.session.set({ approvedSites: [...approvedSites, site] });
+    await chrome.storage.session.set({ approvedSites: addSite(approvedSites, site) });
   }
 }
 
-async function siteApproved(url, s) {
+async function siteApproved(url, s, who) {
   if (hostBlocked(url, s.allowedSites)) return true;
-  const { approvedSites = [] } = await chrome.storage.session.get("approvedSites");
-  return hostBlocked(url, approvedSites);
+  if (who?.client && hostBlocked(url, s.agentSites?.[who.client] || [])) return true;
+  const { approvedSites = [], sessionSites = {} } = await chrome.storage.session.get(["approvedSites", "sessionSites"]);
+  if (hostBlocked(url, approvedSites)) return true;
+  return Boolean(who?.id) && hostBlocked(url, sessionSites[who.id] || []);
 }
 
 // Open questions to the user, each in its own small window: may this agent use a site
 // (kind "site"), may it take this sensitive action ("action"), may it upload these files ("upload").
 const questions = new Map(); // request id -> pending question
 
-// Waits until the user allows the site, or throws. Several calls for the same site share one question.
-async function ensureSiteAllowed(url, s, client) {
+// Waits until the user allows the site for this agent, or throws. Calls from one session for the
+// same site share one question; another agent gets its own.
+async function ensureSiteAllowed(url, s, who) {
   if (!s.askNewSites) return;
   const site = siteOf(url);
-  if (!site || (await siteApproved(url, s))) return;
-  let req = [...questions.values()].find((r) => r.kind === "site" && r.site === site);
-  if (!req) req = await askUser({ kind: "site", site, client: client || "An agent" });
+  if (!site || (await siteApproved(url, s, who))) return;
+  let req = [...questions.values()].find((r) => r.kind === "site" && r.site === site && r.sid === (who?.id || ""));
+  if (!req) req = await askUser({ kind: "site", site, client: who?.client || "An agent", sid: who?.id || "" });
   const decision = await req.promise;
   if (decision === "deny") throw new Error(`The user did not allow the agent on ${site}.`);
   if (decision === "timeout") {
@@ -276,16 +292,16 @@ async function confirmAction({ kind, site, client, what, detail }) {
 
 const DECISION_WORDS = { once: "allowed", always: "always allowed", deny: "not allowed", timeout: "no answer" };
 
-async function askUser({ kind, site, client, what = "", detail = "" }) {
+async function askUser({ kind, site, client, sid = "", what = "", detail = "" }) {
   const id = crypto.randomUUID();
   let resolve;
-  const req = { id, kind, site, client, windowId: null, promise: new Promise((r) => (resolve = r)) };
+  const req = { id, kind, site, client, sid, windowId: null, promise: new Promise((r) => (resolve = r)) };
   req.finish = async (decision) => {
     if (!questions.has(id)) return;
     questions.delete(id);
     clearTimeout(req.timer);
     const allowed = decision === "once" || (decision === "always" && kind === "site");
-    if (kind === "site" && allowed) await approveSite(site, decision === "always");
+    if (kind === "site" && allowed) await approveSite(site, decision === "always" ? "always" : "session", { id: sid, client });
     const about = kind === "site" ? site : `${what} on ${site}`;
     await logActivity({ method: kind === "site" ? "site" : "asked", client, detail: `${about}: ${DECISION_WORDS[decision] || decision}`, ok: allowed });
     resolve(allowed ? "allow" : decision === "always" ? "deny" : decision);
@@ -407,6 +423,10 @@ function scheduleLockCleanup() {
         if (h.toSid && !live.has(h.toSid)) h.toSid = h.toClient = null;
       }
     });
+    // "Allow for this session" ends with the session.
+    const { sessionSites = {} } = await chrome.storage.session.get("sessionSites");
+    const kept = Object.fromEntries(Object.entries(sessionSites).filter(([sid]) => live.has(sid)));
+    if (Object.keys(kept).length !== Object.keys(sessionSites).length) await chrome.storage.session.set({ sessionSites: kept });
   }, 5_000);
 }
 
@@ -434,7 +454,7 @@ async function resolveTab(p, s, { askSite = true, act = false } = {}) {
   if (hostBlocked(tab.url || tab.pendingUrl || "", s.blockedSites)) {
     throw new Error(`The user has blocked the agent on ${new URL(tab.url).hostname}.`);
   }
-  if (askSite) await ensureSiteAllowed(tab.url || tab.pendingUrl || "", s, p.session?.client);
+  if (askSite) await ensureSiteAllowed(tab.url || tab.pendingUrl || "", s, p.session);
   if (act) {
     const note = await claimTab(tabId, p.session);
     if (note) p.__note = note;
@@ -803,7 +823,7 @@ const METHODS = {
 
   async "tabs.open"(p, s) {
     checkUrl(p.url, s);
-    await ensureSiteAllowed(p.url, s, p.session?.client);
+    await ensureSiteAllowed(p.url, s, p.session);
     const tab = await chrome.tabs.create({ url: "about:blank", active: true });
     await addAgentTab(tab, p.session || { id: "", client: "agent" });
     // Let the blank page finish first: its own "loading"/"complete" events would otherwise
@@ -830,7 +850,7 @@ const METHODS = {
     const tab = await resolveTab(p, s, { askSite: false, act: true });
     if (p.url) {
       checkUrl(p.url, s);
-      await ensureSiteAllowed(p.url, s, p.session?.client);
+      await ensureSiteAllowed(p.url, s, p.session);
       await navigateAndWait(tab.id, () => chrome.tabs.update(tab.id, { url: p.url }));
     } else if (p.action === "back") {
       await navigateAndWait(tab.id, () => chrome.tabs.goBack(tab.id));
@@ -1055,9 +1075,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg.type === "share") {
       const tab = await chrome.tabs.get(msg.tabId);
       await addAgentTab(tab, { id: "", client: "you" });
-      // Sharing a tab is consent for its site, until Chrome closes.
+      // Sharing a tab is consent for its site, for every agent, until Chrome closes.
       const site = siteOf(tab.url || "");
-      if (site) await approveSite(site, false);
+      if (site) await approveSite(site, "shared");
     } else if (msg.type === "unshare") {
       await removeAgentTab(msg.tabId, true);
     } else if (msg.type === "reconnect") {

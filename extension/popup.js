@@ -17,7 +17,7 @@ function heldBy(locks, tabId) {
 }
 
 async function render() {
-  const local = await chrome.storage.local.get(["token", "port", "paused", "allowEvaluate", "blockedSites", "askNewSites", "askSensitive", "allowedSites"]);
+  const local = await chrome.storage.local.get(["token", "port", "paused", "allowEvaluate", "blockedSites", "askNewSites", "askSensitive", "allowedSites", "agentSites"]);
   const sess = await chrome.storage.session.get(["status", "statusDetail", "agentTabs", "activity", "sessions", "tabLocks"]);
   const status = sess.status || (local.token ? "disconnected" : "needs-token");
   // Pausing is the user's stop button, so once paused that is what the pill shows.
@@ -46,6 +46,12 @@ async function render() {
   $("askSensitive").checked = local.askSensitive !== false;
   for (const key of ["blockedSites", "allowedSites"]) {
     if (document.activeElement !== $(key)) $(key).value = (local[key] || []).join("\n");
+  }
+  if (document.activeElement !== $("agentSites")) {
+    $("agentSites").value = Object.entries(local.agentSites || {})
+      .filter(([, sites]) => sites.length)
+      .map(([agent, sites]) => `${agent}: ${sites.join(" ")}`)
+      .join("\n");
   }
   if (document.activeElement !== $("port")) $("port").value = local.port || 47821;
 
@@ -114,13 +120,29 @@ $("paused").addEventListener("change", (e) => chrome.storage.local.set({ paused:
 $("allowEvaluate").addEventListener("change", (e) => chrome.storage.local.set({ allowEvaluate: e.target.checked }));
 $("askNewSites").addEventListener("change", (e) => chrome.storage.local.set({ askNewSites: e.target.checked }));
 $("askSensitive").addEventListener("change", (e) => chrome.storage.local.set({ askSensitive: e.target.checked }));
+const cleanSites = (text) => [
+  ...new Set(
+    text
+      .split(/[\s,]+/)
+      .map((s) => s.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/^www\./, ""))
+      .filter(Boolean),
+  ),
+];
+// "claude-code: github.com docs.github.com", one line per agent. Lines without a colon are ignored.
+$("agentSites").addEventListener("change", (e) => {
+  const agentSites = {};
+  for (const line of e.target.value.split("\n")) {
+    const at = line.indexOf(":");
+    if (at < 1) continue;
+    const agent = line.slice(0, at).trim();
+    const sites = cleanSites(line.slice(at + 1));
+    if (agent && sites.length) agentSites[agent] = [...new Set([...(agentSites[agent] || []), ...sites])];
+  }
+  chrome.storage.local.set({ agentSites });
+});
 for (const key of ["blockedSites", "allowedSites"]) {
   $(key).addEventListener("change", (e) => {
-    const sites = e.target.value
-      .split(/\s+/)
-      .map((s) => s.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/^www\./, ""))
-      .filter(Boolean);
-    chrome.storage.local.set({ [key]: [...new Set(sites)] });
+    chrome.storage.local.set({ [key]: cleanSites(e.target.value) });
   });
 }
 

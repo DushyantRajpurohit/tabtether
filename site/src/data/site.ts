@@ -10,7 +10,7 @@ export const site = {
   title: 'tabtether · Give your agent a tab, not your browser',
   description:
     'An MCP server and Chrome extension. Codex, Claude Code, Gemini CLI or Cursor work in your real Chrome, only in their own tabs and on sites you allow.',
-  version: '0.4.0',
+  version: '0.5.0',
   repo: 'https://github.com/DushyantRajpurohit/tabtether',
   npm: 'https://www.npmjs.com/package/tabtether',
   registry: 'https://registry.modelcontextprotocol.io/v0/servers?search=tabtether',
@@ -81,7 +81,7 @@ export const steps: Step[] = [
   {
     chip: 'Its own tab',
     title: 'It works in its own tab.',
-    text: 'You allowed github.com until Chrome closes. The tab joins the cyan agent group; your mail and your bank stay to the left of it, out of reach.',
+    text: 'You allowed github.com for this agent session. The tab joins the cyan agent group; your mail and your bank stay to the left of it, out of reach.',
     lines: out(open.text, 88),
   },
   {
@@ -159,7 +159,7 @@ export const outlineLogin = {
 /* ---------------- The fence ---------------- */
 export const rules = [
   { title: 'Its own tabs', text: 'It touches tabs it opened and tabs you share from the popup. Nothing else, and you can see the group.' },
-  { title: 'Sites you allow', text: 'Allow a site until Chrome closes, always, or not at all. Block mail and banking outright.' },
+  { title: 'Sites you allow', text: 'Allow a site for one agent session, always for that agent, or not at all. A tab handed to another agent does not carry the permission over. Block mail and banking outright.' },
   { title: 'It asks before it pays or sends', text: 'Even on a site you allowed, buttons like Pay, Place order, Send, Post and Delete wait for your OK. Uploads always ask, and name the files.' },
   { title: 'One key stops it', text: 'Alt+Shift+P from any Chrome window. Pressing Cancel on Chrome’s debugging bar pauses agents too.' },
   { title: 'Page content is untrusted', text: 'Everything the agent reads comes back marked as untrusted, so its instructions don’t pass as yours.' },

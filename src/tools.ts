@@ -129,7 +129,8 @@ export function registerTools(server: McpServer, bridge: Bridge): void {
       description:
         "Let go of an agent tab so another agent can act in it, keeping the page as it is (logins, form contents, scroll). " +
         "Name an agent in `to` to keep the tab for that agent only (see browser_tabs for names and session ids); " +
-        "leave it out to let any agent take it. The note is shown to the agent that acts in the tab next.",
+        "leave it out to let any agent take it. The note is shown to the agent that acts in the tab next. " +
+        "Site permissions are not handed over: the next agent is asked for its own OK before it uses the page's site.",
       inputSchema: {
         tabId,
         to: z.string().optional().describe("Agent name or session id from browser_tabs. Omit to release the tab to anyone."),
