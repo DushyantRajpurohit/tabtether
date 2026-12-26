@@ -1,6 +1,6 @@
 {
   "name": "tabtether",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "mcpName": "io.github.DushyantRajpurohit/tabtether",
   "description": "Let any MCP agent (Codex, Gemini CLI, Cursor, Claude...) use tabs you allow in your real Chrome.",
   "directories": {
@@ -9,7 +9,7 @@
   "scripts": {
     "build": "tsc",
     "prepare": "tsc",
-    "test": "npm run build && node test/e2e.mjs",
+    "test": "npm run build && node test/all.mjs",
     "check:sites": "node test/real-sites.mjs",
     "icons": "node scripts/icons.mjs",
     "shots:popup": "node scripts/popup-shots.mjs",

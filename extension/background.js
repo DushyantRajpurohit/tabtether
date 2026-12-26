@@ -102,10 +102,23 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
 });
 
+// The server keeps one browser. When a second browser (another Chrome profile, or Brave next to
+// Chrome) connects, the server closes the older one with 4002. That browser must then stay off until
+// the user asks for it again; reconnecting on its own would knock the other one off, and the two would
+// take turns forever, each seeing the agent only part of the time.
+const KEEPALIVE_MS = 20_000;
+let keepaliveTimer = null;
+let connectAttempt = 0;
+
 async function connect() {
   if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) return;
   clearTimeout(retryTimer);
+  // Browser start calls this several times at once. Only the latest call may open a socket: a second
+  // one from this same browser would make the server close the first as if another browser took over.
+  const attempt = ++connectAttempt;
+  const { replaced } = await chrome.storage.session.get("replaced");
   const s = await settings();
+  if (replaced || attempt !== connectAttempt) return;
   if (!s.token) {
     await setStatus("needs-token");
     return;
@@ -134,19 +147,33 @@ async function connect() {
     }
     if (msg.type === "welcome") {
       retryDelay = 1000;
+      // Traffic on the socket keeps the service worker alive; without it the browser stops an idle
+      // worker after about 30 seconds and the connection drops until the next alarm. The server
+      // ignores messages without an id.
+      clearInterval(keepaliveTimer);
+      keepaliveTimer = setInterval(() => {
+        if (sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ type: "ping" }));
+      }, KEEPALIVE_MS);
       setStatus("connected");
       return;
     }
     if (typeof msg.id === "number") handle(sock, msg);
   };
   sock.onclose = (ev) => {
-    if (ws === sock) ws = null;
+    if (ws !== sock) return; // a newer socket has taken its place
+    ws = null;
+    clearInterval(keepaliveTimer);
     chrome.storage.session.set({ sessions: [] });
     if (ev.code === 4001) {
       setStatus("bad-token", "The server rejected the token. Paste the output of `npx tabtether token`.");
       return; // Do not hammer the server with a token it rejects.
     }
-    setStatus("disconnected", ev.code === 4002 ? "Another browser profile took over the connection." : "");
+    if (ev.code === 4002) {
+      chrome.storage.session.set({ replaced: true });
+      setStatus("replaced", "Your agent is connected to another browser.");
+      return;
+    }
+    setStatus("disconnected", "");
     scheduleReconnect();
   };
   sock.onerror = () => {}; // onclose follows and handles it.
@@ -160,8 +187,9 @@ function scheduleReconnect() {
   retryDelay = Math.min(retryDelay * 2, 2_000);
 }
 
-function reconnect() {
+async function reconnect() {
   retryDelay = 1000;
+  await chrome.storage.session.set({ replaced: false });
   if (ws) {
     const old = ws;
     ws = null;
@@ -1078,10 +1106,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       // Sharing a tab is consent for its site, for every agent, until Chrome closes.
       const site = siteOf(tab.url || "");
       if (site) await approveSite(site, "shared");
+      // Sharing a tab here means the user wants the agent in this browser.
+      if ((await chrome.storage.session.get("replaced")).replaced) await reconnect();
     } else if (msg.type === "unshare") {
       await removeAgentTab(msg.tabId, true);
     } else if (msg.type === "reconnect") {
-      reconnect();
+      await reconnect();
     } else if (msg.type === "site-decision") {
       const req = questions.get(msg.id);
       if (req && ["once", "always", "deny"].includes(msg.decision)) await req.finish(msg.decision);

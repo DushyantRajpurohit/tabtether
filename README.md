@@ -117,6 +117,8 @@ Then ask your agent something like *"open my GitHub notifications and summarize 
 
 Each agent session starts its own `tabtether` process. The first one listens on `127.0.0.1:47821`, and the extension connects to it. Later sessions find the port taken and join that first process, which relays their commands. If the first session ends, a remaining one takes over the port within a second or two, and the extension reconnects to it.
 
+One browser is connected at a time. If you load the extension in a second browser or profile, the newest one gets the agent and the other shows "Other browser"; press **Use this browser** in its popup to switch back.
+
 ### Handing a tab from one agent to another
 
 Any agent can read any agent tab, but only one acts in it at a time. The agent that opens a tab, or clicks, types, scrolls or navigates in one, holds it. Another agent that tries to act there gets a clear refusal naming who has it.

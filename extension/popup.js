@@ -5,6 +5,7 @@ const STATUS_TEXT = {
   disconnected: "Waiting for agent",
   "needs-token": "Needs token",
   "bad-token": "Wrong token",
+  replaced: "Other browser",
   paused: "Paused",
 };
 
@@ -39,6 +40,7 @@ async function render() {
   $("statusDetail").textContent = detail;
   $("statusDetail").hidden = !detail;
   $("pairing").hidden = !(status === "needs-token" || status === "bad-token");
+  $("takeOverRow").hidden = status !== "replaced";
 
   $("paused").checked = Boolean(local.paused);
   $("allowEvaluate").checked = Boolean(local.allowEvaluate);
@@ -97,6 +99,11 @@ async function render() {
     list.append(li);
   }
 }
+
+$("takeOver").addEventListener("click", async () => {
+  await chrome.runtime.sendMessage({ type: "reconnect" });
+  render();
+});
 
 $("saveToken").addEventListener("click", async () => {
   const token = $("token").value.trim();

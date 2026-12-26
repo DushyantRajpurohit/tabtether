@@ -105,7 +105,7 @@ h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; line
 }
 .pill::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--c); }
 .pill.connected { --c: var(--green); }
-.pill.needs-token, .pill.paused { --c: var(--orange); }
+.pill.needs-token, .pill.paused, .pill.replaced { --c: var(--orange); }
 .pill.bad-token { --c: var(--red); }
 /* Live means live: the dot breathes only while an agent is attached. */
 .pill.connected::before { animation: breathe 2.4s var(--ease) infinite; }

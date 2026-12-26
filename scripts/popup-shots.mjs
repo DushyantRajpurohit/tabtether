@@ -43,6 +43,11 @@ const STATES = {
     session: { status: "disconnected", statusDetail: "", agentTabs: [], activity: [], sessions: [] },
     tab: { id: 9, url: "chrome://newtab/" },
   },
+  replaced: {
+    local: { token: "x".repeat(32), blockedSites: [] },
+    session: { status: "replaced", statusDetail: "Your agent is connected to another browser.", agentTabs: [], activity: [], sessions: [] },
+    tab: { id: 9, url: "https://example.com/" },
+  },
   "needs-token": {
     local: { token: "", blockedSites: [] },
     session: { status: "needs-token", statusDetail: "", agentTabs: [], activity: [], sessions: [] },
